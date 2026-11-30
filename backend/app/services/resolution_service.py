@@ -1,0 +1,640 @@
+"""Services for investigation, resolution planning, communication drafts, approvals, and actions."""
+
+from datetime import timedelta
+import uuid
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from app.agents.orchestrator import AgentOrchestrator
+from app.core.database import utc_now
+from app.core.exceptions import ConflictError, NotFoundError
+from app.models.agent import Workflow
+from app.models.resolution import (
+    Approval,
+    CommunicationDraft,
+    CorrectiveAction,
+    Investigation,
+    ResolutionPlan,
+)
+from app.models.user import User
+from app.schemas.exception import ExceptionStatus
+from app.schemas.resolution import (
+    CommunicationChannel,
+    CommunicationDraftUpdate,
+    CorrectiveActionEvidenceInput,
+    CorrectiveActionStatus,
+    CorrectiveActionUpdate,
+    VerificationResultResponse,
+)
+from app.services.audit_service import record_audit_event
+from app.services.document_service import get_document_for_org
+from app.services.exception_service import get_exception_for_org
+from app.workflows.workflow_engine import WorkflowState, transition_workflow
+
+
+def _find_workflow_for_exception(
+    db: Session,
+    *,
+    organization_id: uuid.UUID,
+    shipment_id: uuid.UUID,
+    exception_id: uuid.UUID,
+) -> Workflow | None:
+    """Locate the active workflow linked to an exception or shipment."""
+    wf = db.scalar(
+        select(Workflow)
+        .where(
+            Workflow.organization_id == organization_id,
+            Workflow.exception_id == exception_id,
+        )
+        .order_by(Workflow.created_at.desc())
+    )
+    if wf is not None:
+        return wf
+    return db.scalar(
+        select(Workflow)
+        .where(
+            Workflow.organization_id == organization_id,
+            Workflow.shipment_id == shipment_id,
+            Workflow.current_state.notin_(
+                [WorkflowState.RESOLVED.value, WorkflowState.CANCELLED.value]
+            ),
+        )
+        .order_by(Workflow.created_at.desc())
+    )
+
+
+def _safe_transition(wf: Workflow | None, to_state: WorkflowState, reason: str) -> None:
+    if wf is None:
+        return
+    if wf.current_state == to_state.value:
+        return
+    try:
+        transition_workflow(wf, to_state, reason)
+    except ConflictError:
+        # Preserve workflow consistency if an earlier manual step bypassed intermediate state
+        pass
+
+
+def run_exception_investigation(
+    db: Session,
+    *,
+    exception_id: uuid.UUID,
+    current_user: User,
+) -> Investigation:
+    """Invoke InvestigationAgent via AgentOrchestrator and persist structured findings."""
+    exc = get_exception_for_org(
+        db, exception_id=exception_id, organization_id=current_user.organization_id
+    )
+    wf = _find_workflow_for_exception(
+        db,
+        organization_id=current_user.organization_id,
+        shipment_id=exc.shipment_id,
+        exception_id=exc.id,
+    )
+    if wf is not None and wf.exception_id is None:
+        wf.exception_id = exc.id
+    _safe_transition(wf, WorkflowState.INVESTIGATION, "Investigation Agent started")
+    exc.status = ExceptionStatus.INVESTIGATING.value
+    exc.updated_at = utc_now()
+    db.commit()
+
+    orchestrator = AgentOrchestrator()
+    run, output = orchestrator.execute_agent(
+        db,
+        agent_name="investigation_agent",
+        organization_id=current_user.organization_id,
+        shipment_id=exc.shipment_id,
+        workflow=wf,
+        exception_id=exc.id,
+        task=f"Investigate exception: {exc.title}",
+    )
+
+    data = output.result
+    inv = Investigation(
+        organization_id=current_user.organization_id,
+        exception_id=exc.id,
+        agent_run_id=run.id,
+        summary=str(data.get("summary", exc.title)),
+        confirmed_facts=list(data.get("confirmed_facts", [])),
+        hypotheses=list(data.get("hypotheses", [])),
+        missing_information=list(data.get("missing_information", [])),
+        evidence_references=output.evidence_ids,
+        recommended_next_action=data.get("recommended_next_action"),
+    )
+    db.add(inv)
+    db.flush()
+
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_type="agent",
+        actor_id="investigation_agent",
+        event_type="investigation.created",
+        entity_type="investigation",
+        entity_id=str(inv.id),
+        event_payload={"exception_id": str(exc.id), "agent_run_id": str(run.id)},
+    )
+    db.commit()
+    db.refresh(inv)
+    return inv
+
+
+def generate_resolution_plan(
+    db: Session,
+    *,
+    exception_id: uuid.UUID,
+    current_user: User,
+) -> ResolutionPlan:
+    """Invoke ResolutionPlanningAgent and create a human approval request."""
+    exc = get_exception_for_org(
+        db, exception_id=exception_id, organization_id=current_user.organization_id
+    )
+    wf = _find_workflow_for_exception(
+        db,
+        organization_id=current_user.organization_id,
+        shipment_id=exc.shipment_id,
+        exception_id=exc.id,
+    )
+    if wf is not None and wf.current_state == WorkflowState.EXCEPTION_CREATED.value:
+        _safe_transition(wf, WorkflowState.INVESTIGATION, "Preparing resolution plan")
+
+    latest_inv = db.scalar(
+        select(Investigation)
+        .where(Investigation.exception_id == exc.id)
+        .order_by(Investigation.created_at.desc())
+    )
+    latest_version = (
+        db.scalar(
+            select(func.max(ResolutionPlan.plan_version)).where(ResolutionPlan.exception_id == exc.id)
+        )
+        or 0
+    )
+
+    orchestrator = AgentOrchestrator()
+    _, output = orchestrator.execute_agent(
+        db,
+        agent_name="resolution_planning_agent",
+        organization_id=current_user.organization_id,
+        shipment_id=exc.shipment_id,
+        workflow=wf,
+        exception_id=exc.id,
+        task=f"Generate resolution plan for: {exc.title}",
+        context={
+            "investigation": (
+                {
+                    "summary": latest_inv.summary,
+                    "recommended_next_action": latest_inv.recommended_next_action,
+                    "missing_information": latest_inv.missing_information,
+                }
+                if latest_inv
+                else {}
+            )
+        },
+    )
+    data = output.result
+    plan = ResolutionPlan(
+        organization_id=current_user.organization_id,
+        exception_id=exc.id,
+        investigation_id=latest_inv.id if latest_inv else None,
+        plan_version=int(latest_version) + 1,
+        summary=str(data.get("summary", exc.title)),
+        recommended_actions=list(data.get("recommended_actions", [])),
+        verification_criteria=list(data.get("verification_criteria", [])),
+        approval_status="pending",
+    )
+    db.add(plan)
+    db.flush()
+
+    approval = Approval(
+        organization_id=current_user.organization_id,
+        workflow_id=wf.id if wf else None,
+        exception_id=exc.id,
+        resolution_plan_id=plan.id,
+        action_type="resolution_plan",
+        title=f"Approve Resolution Plan v{plan.plan_version}: {exc.title}",
+        summary=plan.summary,
+        requested_by=f"resolution_planning_agent (triggered by {current_user.email})",
+        status="pending",
+    )
+    db.add(approval)
+    exc.status = ExceptionStatus.PLAN_PENDING.value
+    exc.updated_at = utc_now()
+    _safe_transition(wf, WorkflowState.PLAN_PENDING_APPROVAL, f"Plan v{plan.plan_version} awaiting approval")
+
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_type="agent",
+        actor_id="resolution_planning_agent",
+        event_type="resolution_plan.created",
+        entity_type="resolution_plan",
+        entity_id=str(plan.id),
+        event_payload={"exception_id": str(exc.id), "plan_version": plan.plan_version},
+    )
+    db.commit()
+    db.refresh(plan)
+    return plan
+
+
+def draft_communication(
+    db: Session,
+    *,
+    exception_id: uuid.UUID,
+    channel: CommunicationChannel,
+    recipient: str | None,
+    current_user: User,
+) -> CommunicationDraft:
+    """Invoke CommunicationAgent to draft a message gated by human approval."""
+    exc = get_exception_for_org(
+        db, exception_id=exception_id, organization_id=current_user.organization_id
+    )
+    wf = _find_workflow_for_exception(
+        db,
+        organization_id=current_user.organization_id,
+        shipment_id=exc.shipment_id,
+        exception_id=exc.id,
+    )
+    orchestrator = AgentOrchestrator()
+    _, output = orchestrator.execute_agent(
+        db,
+        agent_name="communication_agent",
+        organization_id=current_user.organization_id,
+        shipment_id=exc.shipment_id,
+        workflow=wf,
+        exception_id=exc.id,
+        task=f"Draft {channel.value} for exception {exc.title}",
+        context={"channel": channel.value, "recipient": recipient},
+    )
+    data = output.result
+    draft = CommunicationDraft(
+        organization_id=current_user.organization_id,
+        exception_id=exc.id,
+        shipment_id=exc.shipment_id,
+        channel=str(data.get("channel", channel.value)),
+        recipient=str(data.get("recipient", recipient or "stakeholder@client.demo")),
+        subject=str(data.get("subject", f"Shipment Exception: {exc.title}")),
+        body=str(data.get("body", exc.description)),
+        evidence_ids=output.evidence_ids,
+        status="pending_approval",
+    )
+    db.add(draft)
+    db.flush()
+
+    db.add(
+        Approval(
+            organization_id=current_user.organization_id,
+            workflow_id=wf.id if wf else None,
+            exception_id=exc.id,
+            communication_draft_id=draft.id,
+            action_type="external_communication",
+            title=f"Approve {draft.channel.replace('_', ' ')} to {draft.recipient}",
+            summary=draft.subject,
+            requested_by=f"communication_agent (triggered by {current_user.email})",
+            status="pending",
+        )
+    )
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_type="agent",
+        actor_id="communication_agent",
+        event_type="communication.drafted",
+        entity_type="communication_draft",
+        entity_id=str(draft.id),
+        event_payload={"exception_id": str(exc.id), "channel": draft.channel, "recipient": draft.recipient},
+    )
+    db.commit()
+    db.refresh(draft)
+    return draft
+
+
+def update_communication_draft(
+    db: Session,
+    *,
+    draft_id: uuid.UUID,
+    current_user: User,
+    payload: CommunicationDraftUpdate,
+) -> CommunicationDraft:
+    draft = db.scalar(
+        select(CommunicationDraft).where(
+            CommunicationDraft.id == draft_id,
+            CommunicationDraft.organization_id == current_user.organization_id,
+        )
+    )
+    if draft is None:
+        raise NotFoundError("Communication draft not found")
+    if draft.status == "sent_simulated":
+        raise ConflictError("Already approved/dispatched communications cannot be edited.")
+
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        if val is not None:
+            setattr(draft, field, str(val).strip())
+    draft.edited_by = current_user.id
+    draft.updated_at = utc_now()
+
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_type="user",
+        actor_id=str(current_user.id),
+        event_type="communication.edited",
+        entity_type="communication_draft",
+        entity_id=str(draft.id),
+        event_payload={"subject": draft.subject, "recipient": draft.recipient},
+    )
+    db.commit()
+    db.refresh(draft)
+    return draft
+
+
+def decide_approval(
+    db: Session,
+    *,
+    approval_id: uuid.UUID,
+    current_user: User,
+    approve: bool,
+    comments: str | None = None,
+) -> Approval:
+    """Atomically approve or reject a pending human approval gate, preventing duplicate side effects."""
+    target_status = "approved" if approve else "rejected"
+    decided_at = utc_now()
+    result = db.execute(
+        update(Approval)
+        .where(
+            Approval.id == approval_id,
+            Approval.organization_id == current_user.organization_id,
+            Approval.status == "pending",
+        )
+        .values(
+            status=target_status,
+            approved_by=current_user.id,
+            comments=comments,
+            decided_at=decided_at,
+        )
+    )
+    if result.rowcount == 0:
+        existing = db.scalar(
+            select(Approval).where(
+                Approval.id == approval_id,
+                Approval.organization_id == current_user.organization_id,
+            )
+        )
+        if existing is None:
+            raise NotFoundError("Approval request not found")
+        raise ConflictError(f"Approval has already been decided ({existing.status}).")
+
+    approval = db.scalar(
+        select(Approval).where(
+            Approval.id == approval_id,
+            Approval.organization_id == current_user.organization_id,
+        )
+    )
+    assert approval is not None
+
+    exc = get_exception_for_org(
+        db, exception_id=approval.exception_id, organization_id=current_user.organization_id
+    )
+    wf = (
+        db.scalar(
+            select(Workflow).where(
+                Workflow.id == approval.workflow_id,
+                Workflow.organization_id == current_user.organization_id,
+            )
+        )
+        if approval.workflow_id
+        else _find_workflow_for_exception(
+            db,
+            organization_id=current_user.organization_id,
+            shipment_id=exc.shipment_id,
+            exception_id=exc.id,
+        )
+    )
+
+    if approval.resolution_plan_id:
+        plan = db.scalar(
+            select(ResolutionPlan).where(
+                ResolutionPlan.id == approval.resolution_plan_id,
+                ResolutionPlan.organization_id == current_user.organization_id,
+            )
+        )
+        if plan is not None:
+            plan.approval_status = target_status
+            if approve:
+                exc.status = ExceptionStatus.IN_PROGRESS.value
+                _safe_transition(wf, WorkflowState.PLAN_APPROVED, "Resolution plan approved")
+                _safe_transition(wf, WorkflowState.ACTION_IN_PROGRESS, "Corrective actions created")
+                for act in plan.recommended_actions:
+                    hours = int(act.get("expected_completion_hours", 24))
+                    db.add(
+                        CorrectiveAction(
+                            organization_id=current_user.organization_id,
+                            exception_id=exc.id,
+                            resolution_plan_id=plan.id,
+                            title=str(act.get("title", "Corrective Action")),
+                            description=str(act.get("description", "")),
+                            assigned_to=str(act.get("responsible_stakeholder", "Operations Team")),
+                            priority=str(act.get("priority", "high")),
+                            due_date=utc_now() + timedelta(hours=hours),
+                            status=CorrectiveActionStatus.PENDING.value,
+                        )
+                    )
+            else:
+                exc.status = ExceptionStatus.INVESTIGATING.value
+                _safe_transition(wf, WorkflowState.INVESTIGATION, "Resolution plan rejected")
+
+    if approval.communication_draft_id:
+        draft = db.scalar(
+            select(CommunicationDraft).where(
+                CommunicationDraft.id == approval.communication_draft_id,
+                CommunicationDraft.organization_id == current_user.organization_id,
+            )
+        )
+        if draft is not None:
+            if approve:
+                draft.status = "sent_simulated"
+                draft.sent_at = utc_now()
+            else:
+                draft.status = "rejected"
+
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_type="user",
+        actor_id=str(current_user.id),
+        event_type="approval.approved" if approve else "approval.rejected",
+        entity_type="approval",
+        entity_id=str(approval.id),
+        event_payload={
+            "action_type": approval.action_type,
+            "exception_id": str(approval.exception_id),
+            "comments": comments,
+        },
+    )
+    db.commit()
+    db.refresh(approval)
+    return approval
+
+
+def update_corrective_action(
+    db: Session,
+    *,
+    action_id: uuid.UUID,
+    current_user: User,
+    payload: CorrectiveActionUpdate,
+) -> CorrectiveAction:
+    action = db.scalar(
+        select(CorrectiveAction).where(
+            CorrectiveAction.id == action_id,
+            CorrectiveAction.organization_id == current_user.organization_id,
+        )
+    )
+    if action is None:
+        raise NotFoundError("Corrective action not found")
+
+    changes = payload.model_dump(exclude_unset=True)
+    for field, val in changes.items():
+        if hasattr(val, "value"):
+            val = val.value
+        setattr(action, field, val)
+    if action.status == CorrectiveActionStatus.COMPLETED.value and action.completed_at is None:
+        action.completed_at = utc_now()
+    action.updated_at = utc_now()
+
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_type="user",
+        actor_id=str(current_user.id),
+        event_type="corrective_action.updated",
+        entity_type="corrective_action",
+        entity_id=str(action.id),
+        event_payload={"status": action.status, "assigned_to": action.assigned_to},
+    )
+    db.commit()
+    db.refresh(action)
+    return action
+
+
+def attach_action_evidence(
+    db: Session,
+    *,
+    action_id: uuid.UUID,
+    current_user: User,
+    payload: CorrectiveActionEvidenceInput,
+) -> CorrectiveAction:
+    action = db.scalar(
+        select(CorrectiveAction).where(
+            CorrectiveAction.id == action_id,
+            CorrectiveAction.organization_id == current_user.organization_id,
+        )
+    )
+    if action is None:
+        raise NotFoundError("Corrective action not found")
+
+    if payload.document_id is not None:
+        get_document_for_org(
+            db, document_id=payload.document_id, organization_id=current_user.organization_id
+        )
+
+    evidence = list(action.completion_evidence or [])
+    evidence.append(
+        {
+            "note": payload.note.strip(),
+            "document_id": str(payload.document_id) if payload.document_id else None,
+            "attached_by": current_user.email,
+            "attached_at": utc_now().isoformat(),
+        }
+    )
+    action.completion_evidence = evidence
+    if action.status == CorrectiveActionStatus.PENDING.value:
+        action.status = CorrectiveActionStatus.IN_PROGRESS.value
+    action.updated_at = utc_now()
+
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_type="user",
+        actor_id=str(current_user.id),
+        event_type="corrective_action.evidence_attached",
+        entity_type="corrective_action",
+        entity_id=str(action.id),
+        event_payload={"document_id": str(payload.document_id) if payload.document_id else None},
+    )
+    db.commit()
+    db.refresh(action)
+    return action
+
+
+def verify_exception_resolution(
+    db: Session,
+    *,
+    exception_id: uuid.UUID,
+    current_user: User,
+) -> VerificationResultResponse:
+    """Invoke VerificationAgent and resolve exception ONLY when verification criteria pass."""
+    exc = get_exception_for_org(
+        db, exception_id=exception_id, organization_id=current_user.organization_id
+    )
+    if exc.status == ExceptionStatus.RESOLVED.value:
+        raise ConflictError("Exception is already resolved.")
+
+    wf = _find_workflow_for_exception(
+        db,
+        organization_id=current_user.organization_id,
+        shipment_id=exc.shipment_id,
+        exception_id=exc.id,
+    )
+    _safe_transition(wf, WorkflowState.VERIFICATION_PENDING, "Verification Agent invoked")
+    exc.status = ExceptionStatus.VERIFICATION_PENDING.value
+    exc.updated_at = utc_now()
+    db.commit()
+
+    orchestrator = AgentOrchestrator()
+    run, output = orchestrator.execute_agent(
+        db,
+        agent_name="verification_agent",
+        organization_id=current_user.organization_id,
+        shipment_id=exc.shipment_id,
+        workflow=wf,
+        exception_id=exc.id,
+        task=f"Verify resolution evidence for exception: {exc.title}",
+    )
+
+    res = output.result
+    verified = bool(res.get("verified", False))
+    if verified:
+        exc.status = ExceptionStatus.RESOLVED.value
+        exc.resolved_at = utc_now()
+        _safe_transition(wf, WorkflowState.RESOLVED, "VerificationAgent confirmed resolution criteria")
+    else:
+        exc.status = ExceptionStatus.IN_PROGRESS.value
+        _safe_transition(wf, WorkflowState.ACTION_IN_PROGRESS, "Verification failed; remediation remains open")
+    exc.updated_at = utc_now()
+
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_type="agent",
+        actor_id="verification_agent",
+        event_type="verification.passed" if verified else "verification.failed",
+        entity_type="exception",
+        entity_id=str(exc.id),
+        event_payload={
+            "agent_run_id": str(run.id),
+            "verified": verified,
+            "reason": res.get("reason"),
+            "remaining_discrepancies": res.get("remaining_discrepancies", []),
+        },
+    )
+    db.commit()
+
+    return VerificationResultResponse(
+        exception_id=exc.id,
+        verified=verified,
+        new_status=exc.status,
+        reason=str(res.get("reason", "")),
+        remaining_discrepancies=list(res.get("remaining_discrepancies", [])),
+        incomplete_actions=int(res.get("incomplete_actions", 0)),
+        human_review_required=bool(res.get("human_review_required", not verified)),
+    )
