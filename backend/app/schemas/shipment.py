@@ -142,3 +142,28 @@ class ActivityFeedItem(BaseModel):
     entity_id: str
     event_payload: dict[str, Any]
     created_at: datetime
+
+
+class CategoryCount(BaseModel):
+    category: str
+    count: int
+
+
+class OperationalAnalyticsResponse(BaseModel):
+    """Phase 2 operational analytics breakdown."""
+
+    exceptions_by_severity: dict[str, int]
+    exceptions_by_status: dict[str, int]
+    exceptions_by_category: list[CategoryCount]
+    agent_runs_total: int
+    agent_runs_succeeded: int
+    agent_runs_failed: int
+    avg_agent_latency_ms: float
+    corrective_actions_total: int
+    corrective_actions_completed: int
+    corrective_action_completion_rate: float
+    approvals_total: int
+    approvals_pending: int
+    approvals_approved: int
+    approvals_rejected: int
+    avg_resolution_hours: float | None = None

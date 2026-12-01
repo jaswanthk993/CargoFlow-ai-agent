@@ -5,6 +5,7 @@ from app.models.audit_event import AuditEvent
 from app.models.document import Document, ExtractedField
 from app.models.exception import ShipmentException
 from app.models.job import BackgroundJob
+from app.models.notification import Notification
 from app.models.organization import Organization
 from app.models.resolution import (
     Approval,
@@ -29,6 +30,7 @@ __all__ = [
     "Workflow",
     "AgentRun",
     "BackgroundJob",
+    "Notification",
     "Investigation",
     "ResolutionPlan",
     "CorrectiveAction",

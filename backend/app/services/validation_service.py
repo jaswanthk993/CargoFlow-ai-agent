@@ -20,6 +20,7 @@ from app.schemas.exception import (
     ExceptionStatus,
 )
 from app.services.audit_service import record_audit_event
+from app.services.notification_service import create_notification
 
 
 def _parse_decimal(val: str | None) -> Decimal | None:
@@ -333,6 +334,16 @@ def persist_discrepancy_exceptions(
                 "severity": exc.severity,
                 "title": exc.title,
             },
+        )
+        create_notification(
+            db,
+            organization_id=shipment.organization_id,
+            notification_type="exception_detected",
+            severity="critical" if exc.severity == "critical" else "warning",
+            title=f"Discrepancy detected: {exc.title}",
+            message=f"{shipment.shipment_reference}: {exc.description[:180]}",
+            entity_type="exception",
+            entity_id=str(exc.id),
         )
 
     return created

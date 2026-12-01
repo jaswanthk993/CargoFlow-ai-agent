@@ -103,3 +103,21 @@ export interface ActivityFeedItem {
   event_payload: Record<string, unknown>;
   created_at: string;
 }
+
+export interface OperationalAnalytics {
+  exceptions_by_severity: Record<string, number>;
+  exceptions_by_status: Record<string, number>;
+  exceptions_by_category: Array<{ category: string; count: number }>;
+  agent_runs_total: number;
+  agent_runs_succeeded: number;
+  agent_runs_failed: number;
+  avg_agent_latency_ms: number;
+  corrective_actions_total: number;
+  corrective_actions_completed: number;
+  corrective_action_completion_rate: number;
+  approvals_total: number;
+  approvals_pending: number;
+  approvals_approved: number;
+  approvals_rejected: number;
+  avg_resolution_hours: number | null;
+}

@@ -28,6 +28,7 @@ from app.schemas.resolution import (
     VerificationResultResponse,
 )
 from app.services.audit_service import record_audit_event
+from app.services.notification_service import create_notification
 from app.services.document_service import get_document_for_org
 from app.services.exception_service import get_exception_for_org
 from app.workflows.workflow_engine import WorkflowState, transition_workflow
@@ -232,6 +233,17 @@ def generate_resolution_plan(
         entity_id=str(plan.id),
         event_payload={"exception_id": str(exc.id), "plan_version": plan.plan_version},
     )
+    create_notification(
+        db,
+        organization_id=current_user.organization_id,
+        target_role="ops_manager",
+        notification_type="approval_requested",
+        severity="warning",
+        title=f"Approval needed: Resolution Plan v{plan.plan_version}",
+        message=f"{exc.title} requires Operations Manager approval.",
+        entity_type="approval",
+        entity_id=str(approval.id),
+    )
     db.commit()
     db.refresh(plan)
     return plan
@@ -281,19 +293,19 @@ def draft_communication(
     db.add(draft)
     db.flush()
 
-    db.add(
-        Approval(
-            organization_id=current_user.organization_id,
-            workflow_id=wf.id if wf else None,
-            exception_id=exc.id,
-            communication_draft_id=draft.id,
-            action_type="external_communication",
-            title=f"Approve {draft.channel.replace('_', ' ')} to {draft.recipient}",
-            summary=draft.subject,
-            requested_by=f"communication_agent (triggered by {current_user.email})",
-            status="pending",
-        )
+    comm_approval = Approval(
+        organization_id=current_user.organization_id,
+        workflow_id=wf.id if wf else None,
+        exception_id=exc.id,
+        communication_draft_id=draft.id,
+        action_type="external_communication",
+        title=f"Approve {draft.channel.replace('_', ' ')} to {draft.recipient}",
+        summary=draft.subject,
+        requested_by=f"communication_agent (triggered by {current_user.email})",
+        status="pending",
     )
+    db.add(comm_approval)
+    db.flush()
     record_audit_event(
         db,
         organization_id=current_user.organization_id,
@@ -303,6 +315,17 @@ def draft_communication(
         entity_type="communication_draft",
         entity_id=str(draft.id),
         event_payload={"exception_id": str(exc.id), "channel": draft.channel, "recipient": draft.recipient},
+    )
+    create_notification(
+        db,
+        organization_id=current_user.organization_id,
+        target_role="ops_manager",
+        notification_type="approval_requested",
+        severity="info",
+        title=f"Approval needed: {draft.channel.replace('_', ' ')} draft",
+        message=f"Outbound message to {draft.recipient}: {draft.subject}",
+        entity_type="approval",
+        entity_id=str(comm_approval.id),
     )
     db.commit()
     db.refresh(draft)
@@ -471,6 +494,16 @@ def decide_approval(
             "comments": comments,
         },
     )
+    create_notification(
+        db,
+        organization_id=current_user.organization_id,
+        notification_type="approval_decided",
+        severity="success" if approve else "warning",
+        title=f"Approval {'approved' if approve else 'rejected'}: {approval.title}",
+        message=f"Decided by {current_user.name}.",
+        entity_type="exception",
+        entity_id=str(approval.exception_id),
+    )
     db.commit()
     db.refresh(approval)
     return approval
@@ -626,6 +659,16 @@ def verify_exception_resolution(
             "reason": res.get("reason"),
             "remaining_discrepancies": res.get("remaining_discrepancies", []),
         },
+    )
+    create_notification(
+        db,
+        organization_id=current_user.organization_id,
+        notification_type="verification_passed" if verified else "verification_failed",
+        severity="success" if verified else "warning",
+        title=f"Verification {'passed' if verified else 'failed'}: {exc.title}",
+        message=str(res.get("reason", ""))[:220],
+        entity_type="exception",
+        entity_id=str(exc.id),
     )
     db.commit()
 

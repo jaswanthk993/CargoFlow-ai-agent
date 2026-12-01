@@ -11,6 +11,7 @@ from app.models.exception import ShipmentException
 from app.models.user import User
 from app.schemas.exception import ExceptionCreate, ExceptionStatus, ExceptionUpdate
 from app.services.audit_service import record_audit_event
+from app.services.notification_service import create_notification
 from app.services.shipment_service import get_shipment_for_org
 
 
@@ -105,6 +106,16 @@ def create_manual_exception(
             "exception_type": exc.exception_type,
             "severity": exc.severity,
         },
+    )
+    create_notification(
+        db,
+        organization_id=current_user.organization_id,
+        notification_type="exception_detected",
+        severity="critical" if exc.severity == "critical" else "warning",
+        title=f"Exception reported: {exc.title}",
+        message=f"Severity {exc.severity.upper()} on shipment {shipment.shipment_reference}.",
+        entity_type="exception",
+        entity_id=str(exc.id),
     )
     db.commit()
     db.refresh(exc)

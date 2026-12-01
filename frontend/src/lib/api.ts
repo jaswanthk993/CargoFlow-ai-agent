@@ -22,6 +22,11 @@ import type {
   WorkerHealth,
 } from '@/types/job';
 import type {
+  MarkAllReadResponse,
+  NotificationItem,
+  UnreadCountResponse,
+} from '@/types/notification';
+import type {
   ApprovalItem,
   AuditEventItem,
   CommunicationDraft,
@@ -33,6 +38,7 @@ import type {
 import type {
   ActivityFeedItem,
   DashboardSummary,
+  OperationalAnalytics,
   Shipment,
   ShipmentCreateInput,
   ShipmentEvent,
@@ -165,6 +171,7 @@ export const shipmentsApi = {
 export const dashboardApi = {
   summary: () => apiRequest<DashboardSummary>('/dashboard/summary'),
   activity: (limit = 15) => apiRequest<ActivityFeedItem[]>(`/dashboard/activity?limit=${limit}`),
+  analytics: () => apiRequest<OperationalAnalytics>('/dashboard/analytics'),
 };
 
 export const documentsApi = {
@@ -336,4 +343,13 @@ export const jobsApi = {
   get: (jobId: string) => apiRequest<BackgroundJobItem>(`/jobs/${jobId}`),
   retry: (jobId: string) => apiRequest<BackgroundJobItem>(`/jobs/${jobId}/retry`, { method: 'POST' }),
   workerHealth: () => apiRequest<WorkerHealth>('/jobs/worker-health'),
+};
+
+export const notificationsApi = {
+  list: (unreadOnly = false, limit = 25) =>
+    apiRequest<NotificationItem[]>(`/notifications?unread_only=${unreadOnly}&limit=${limit}`),
+  unreadCount: () => apiRequest<UnreadCountResponse>('/notifications/unread-count'),
+  markRead: (notificationId: string) =>
+    apiRequest<NotificationItem>(`/notifications/${notificationId}/read`, { method: 'POST' }),
+  markAllRead: () => apiRequest<MarkAllReadResponse>('/notifications/read-all', { method: 'POST' }),
 };

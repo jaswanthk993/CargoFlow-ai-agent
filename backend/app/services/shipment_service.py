@@ -8,13 +8,16 @@ from sqlalchemy.orm import Session
 
 from app.core.database import utc_now
 from app.core.exceptions import ConflictError, NotFoundError
+from app.models.agent import AgentRun
 from app.models.audit_event import AuditEvent
 from app.models.exception import ShipmentException
-from app.models.resolution import Approval
+from app.models.resolution import Approval, CorrectiveAction
 from app.models.shipment import Shipment, ShipmentEvent
 from app.models.user import User
 from app.schemas.shipment import (
+    CategoryCount,
     DashboardSummaryResponse,
+    OperationalAnalyticsResponse,
     ShipmentCreate,
     ShipmentEventCreate,
     ShipmentStatus,
@@ -382,3 +385,100 @@ def get_dashboard_activity(
         .limit(limit)
     ).all()
     return list(items)
+
+
+def get_operational_analytics(
+    db: Session,
+    *,
+    organization_id: uuid.UUID,
+) -> OperationalAnalyticsResponse:
+    """Compute organization-scoped operational analytics across exceptions, agents, actions, and approvals."""
+    sev_rows = db.execute(
+        select(ShipmentException.severity, func.count(ShipmentException.id))
+        .where(ShipmentException.organization_id == organization_id)
+        .group_by(ShipmentException.severity)
+    ).all()
+    exceptions_by_severity = {"low": 0, "medium": 0, "high": 0, "critical": 0}
+    for sev, cnt in sev_rows:
+        exceptions_by_severity[str(sev)] = int(cnt)
+
+    status_rows = db.execute(
+        select(ShipmentException.status, func.count(ShipmentException.id))
+        .where(ShipmentException.organization_id == organization_id)
+        .group_by(ShipmentException.status)
+    ).all()
+    exceptions_by_status = {str(st): int(cnt) for st, cnt in status_rows}
+
+    cat_rows = db.execute(
+        select(ShipmentException.exception_type, func.count(ShipmentException.id))
+        .where(ShipmentException.organization_id == organization_id)
+        .group_by(ShipmentException.exception_type)
+        .order_by(func.count(ShipmentException.id).desc())
+    ).all()
+    exceptions_by_category = [
+        CategoryCount(category=str(cat), count=int(cnt)) for cat, cnt in cat_rows
+    ]
+
+    agent_runs = db.scalars(
+        select(AgentRun).where(AgentRun.organization_id == organization_id)
+    ).all()
+    runs_total = len(agent_runs)
+    runs_succeeded = sum(1 for r in agent_runs if r.status in {"completed", "succeeded"})
+    runs_failed = sum(1 for r in agent_runs if r.status == "failed")
+    latencies = [int(r.latency_ms) for r in agent_runs if r.latency_ms is not None]
+    avg_latency = round(sum(latencies) / len(latencies), 1) if latencies else 0.0
+
+    action_rows = db.execute(
+        select(CorrectiveAction.status, func.count(CorrectiveAction.id))
+        .where(CorrectiveAction.organization_id == organization_id)
+        .group_by(CorrectiveAction.status)
+    ).all()
+    action_counts = {str(st): int(cnt) for st, cnt in action_rows}
+    actions_total = sum(action_counts.values())
+    actions_completed = action_counts.get("completed", 0)
+    action_rate = round((actions_completed / actions_total) * 100.0, 1) if actions_total else 0.0
+
+    approval_rows = db.execute(
+        select(Approval.status, func.count(Approval.id))
+        .where(Approval.organization_id == organization_id)
+        .group_by(Approval.status)
+    ).all()
+    approval_counts = {str(st): int(cnt) for st, cnt in approval_rows}
+    approvals_total = sum(approval_counts.values())
+
+    resolved_excs = db.scalars(
+        select(ShipmentException).where(
+            ShipmentException.organization_id == organization_id,
+            ShipmentException.status == "resolved",
+            ShipmentException.resolved_at.is_not(None),
+        )
+    ).all()
+    resolution_hours: list[float] = []
+    for ex in resolved_excs:
+        if ex.resolved_at and ex.created_at:
+            start = ex.created_at if ex.created_at.tzinfo else ex.created_at.replace(tzinfo=timezone.utc)
+            end = ex.resolved_at if ex.resolved_at.tzinfo else ex.resolved_at.replace(tzinfo=timezone.utc)
+            delta = (end - start).total_seconds() / 3600.0
+            if delta >= 0:
+                resolution_hours.append(delta)
+    avg_resolution_hours = (
+        round(sum(resolution_hours) / len(resolution_hours), 2) if resolution_hours else None
+    )
+
+    return OperationalAnalyticsResponse(
+        exceptions_by_severity=exceptions_by_severity,
+        exceptions_by_status=exceptions_by_status,
+        exceptions_by_category=exceptions_by_category,
+        agent_runs_total=runs_total,
+        agent_runs_succeeded=runs_succeeded,
+        agent_runs_failed=runs_failed,
+        avg_agent_latency_ms=avg_latency,
+        corrective_actions_total=actions_total,
+        corrective_actions_completed=actions_completed,
+        corrective_action_completion_rate=action_rate,
+        approvals_total=approvals_total,
+        approvals_pending=approval_counts.get("pending", 0),
+        approvals_approved=approval_counts.get("approved", 0),
+        approvals_rejected=approval_counts.get("rejected", 0),
+        avg_resolution_hours=avg_resolution_hours,
+    )

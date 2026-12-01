@@ -29,8 +29,13 @@ export function DashboardPage() {
     queryKey: ['shipments', 'recent'],
     queryFn: () => shipmentsApi.list({ page: 1, page_size: 5 }),
   });
+  const analyticsQuery = useQuery({
+    queryKey: ['dashboard', 'analytics'],
+    queryFn: dashboardApi.analytics,
+  });
 
   const summary = summaryQuery.data;
+  const analytics = analyticsQuery.data;
 
   const kpis = [
     {
@@ -213,6 +218,116 @@ export function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Operational Analytics</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {analyticsQuery.isLoading ? (
+            <p className="text-sm text-slate-500">Loading operational analytics...</p>
+          ) : !analytics ? (
+            <p className="text-sm text-slate-500">Analytics unavailable.</p>
+          ) : (
+            <div className="grid gap-6 md:grid-cols-3">
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Exceptions by Severity
+                </p>
+                {(['critical', 'high', 'medium', 'low'] as const).map((sev) => {
+                  const count = analytics.exceptions_by_severity[sev] ?? 0;
+                  const total = Math.max(
+                    1,
+                    Object.values(analytics.exceptions_by_severity).reduce((a, b) => a + b, 0)
+                  );
+                  const pct = Math.round((count / total) * 100);
+                  return (
+                    <div key={sev} className="space-y-1">
+                      <div className="flex justify-between text-xs">
+                        <span className="capitalize text-slate-700">{sev}</span>
+                        <span className="font-medium text-slate-900">{count}</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-indigo-600"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Agent & Action Performance
+                </p>
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="rounded-lg border border-slate-200 p-3">
+                    <p className="text-slate-500">Agent Runs</p>
+                    <p className="mt-1 text-lg font-semibold text-slate-900">
+                      {analytics.agent_runs_succeeded}/{analytics.agent_runs_total}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      Avg {analytics.avg_agent_latency_ms} ms
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3">
+                    <p className="text-slate-500">Action Completion</p>
+                    <p className="mt-1 text-lg font-semibold text-slate-900">
+                      {analytics.corrective_action_completion_rate}%
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {analytics.corrective_actions_completed}/{analytics.corrective_actions_total} done
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3">
+                    <p className="text-slate-500">Approvals</p>
+                    <p className="mt-1 text-lg font-semibold text-slate-900">
+                      {analytics.approvals_approved}/{analytics.approvals_total}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {analytics.approvals_pending} pending
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3">
+                    <p className="text-slate-500">Avg Resolution</p>
+                    <p className="mt-1 text-lg font-semibold text-slate-900">
+                      {analytics.avg_resolution_hours !== null
+                        ? `${analytics.avg_resolution_hours}h`
+                        : '—'}
+                    </p>
+                    <p className="text-[11px] text-slate-400">Closed exceptions</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Top Exception Categories
+                </p>
+                {analytics.exceptions_by_category.length === 0 ? (
+                  <p className="text-xs text-slate-500">No exceptions recorded yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {analytics.exceptions_by_category.slice(0, 5).map((cat) => (
+                      <div
+                        key={cat.category}
+                        className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
+                      >
+                        <span className="truncate font-medium text-slate-700">
+                          {cat.category.replace(/_/g, ' ')}
+                        </span>
+                        <Badge tone="neutral">{cat.count}</Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }
