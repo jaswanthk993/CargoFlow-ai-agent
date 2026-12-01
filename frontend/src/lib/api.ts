@@ -6,6 +6,13 @@ import type {
 } from '@/types/agent';
 import type { HealthResponse, LoginResponse, User } from '@/types/auth';
 import type {
+  CarrierSyncResult,
+  IntegrationEndpoint,
+  IntegrationEndpointCreated,
+  SSOConfig,
+  WebhookEventItem,
+} from '@/types/integration';
+import type {
   DocumentDetail,
   DocumentItem,
   DocumentListResponse,
@@ -128,6 +135,7 @@ export const authApi = {
     }),
   me: () => apiRequest<User>('/auth/me'),
   health: () => apiRequest<HealthResponse>('/health'),
+  ssoConfig: () => apiRequest<SSOConfig>('/auth/sso/config'),
 };
 
 export interface ShipmentQueryParams {
@@ -352,4 +360,30 @@ export const notificationsApi = {
   markRead: (notificationId: string) =>
     apiRequest<NotificationItem>(`/notifications/${notificationId}/read`, { method: 'POST' }),
   markAllRead: () => apiRequest<MarkAllReadResponse>('/notifications/read-all', { method: 'POST' }),
+};
+
+export const integrationsApi = {
+  listEndpoints: () => apiRequest<IntegrationEndpoint[]>('/integrations/endpoints'),
+  createEndpoint: (payload: {
+    name: string;
+    provider_type: string;
+    provider_name: string;
+    base_url?: string | null;
+  }) =>
+    apiRequest<IntegrationEndpointCreated>('/integrations/endpoints', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  toggleEndpoint: (endpointId: string, isActive: boolean) =>
+    apiRequest<IntegrationEndpoint>(`/integrations/endpoints/${endpointId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_active: isActive }),
+    }),
+  listWebhookEvents: (limit = 20) =>
+    apiRequest<WebhookEventItem[]>(`/integrations/webhook-events?limit=${limit}`),
+  syncCarrier: (shipmentId: string, providerName = 'maersk_edi_adapter') =>
+    apiRequest<CarrierSyncResult>(
+      `/integrations/sync-carrier/${shipmentId}?provider_name=${encodeURIComponent(providerName)}`,
+      { method: 'POST' }
+    ),
 };

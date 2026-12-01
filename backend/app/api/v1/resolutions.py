@@ -156,6 +156,21 @@ def edit_communication_draft(
     return CommunicationDraftResponse.model_validate(draft)
 
 
+@router.post("/communications/{draft_id}/send", response_model=CommunicationDraftResponse)
+def send_approved_communication(
+    draft_id: uuid.UUID,
+    current_user: User = Depends(
+        require_roles(UserRole.ADMIN, UserRole.OPS_MANAGER)
+    ),
+    db: Session = Depends(get_db),
+) -> CommunicationDraftResponse:
+    """Dispatch an already approved communication draft via configured email provider."""
+    draft = resolution_service.dispatch_approved_communication(
+        db, draft_id=draft_id, current_user=current_user
+    )
+    return CommunicationDraftResponse.model_validate(draft)
+
+
 @router.get("/approvals", response_model=list[ApprovalResponse])
 def list_approvals(
     status_filter: str | None = Query(default=None, alias="status"),

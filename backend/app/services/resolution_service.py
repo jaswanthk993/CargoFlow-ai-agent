@@ -28,6 +28,7 @@ from app.schemas.resolution import (
     VerificationResultResponse,
 )
 from app.services.audit_service import record_audit_event
+from app.services.email_service import send_email_message
 from app.services.notification_service import create_notification
 from app.services.document_service import get_document_for_org
 from app.services.exception_service import get_exception_for_org
@@ -371,6 +372,48 @@ def update_communication_draft(
     return draft
 
 
+def dispatch_approved_communication(
+    db: Session,
+    *,
+    draft_id: uuid.UUID,
+    current_user: User,
+) -> CommunicationDraft:
+    """Re-send or dispatch an already human-approved communication draft via email_service."""
+    draft = db.scalar(
+        select(CommunicationDraft).where(
+            CommunicationDraft.id == draft_id,
+            CommunicationDraft.organization_id == current_user.organization_id,
+        )
+    )
+    if draft is None:
+        raise NotFoundError("Communication draft not found")
+    if draft.status not in {"approved", "sent_simulated", "sent"}:
+        raise ConflictError("Human approval is required before dispatching external communications.")
+
+    delivery = send_email_message(
+        recipient=draft.recipient,
+        subject=draft.subject,
+        body=draft.body,
+    )
+    draft.status = "sent" if delivery.mode == "smtp" else "sent_simulated"
+    draft.sent_at = utc_now()
+    draft.updated_at = utc_now()
+
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_type="user",
+        actor_id=str(current_user.id),
+        event_type="communication.dispatched",
+        entity_type="communication_draft",
+        entity_id=str(draft.id),
+        event_payload={"mode": delivery.mode, "recipient": draft.recipient},
+    )
+    db.commit()
+    db.refresh(draft)
+    return draft
+
+
 def decide_approval(
     db: Session,
     *,
@@ -475,7 +518,12 @@ def decide_approval(
         )
         if draft is not None:
             if approve:
-                draft.status = "sent_simulated"
+                delivery = send_email_message(
+                    recipient=draft.recipient,
+                    subject=draft.subject,
+                    body=draft.body,
+                )
+                draft.status = "sent" if delivery.mode == "smtp" else "sent_simulated"
                 draft.sent_at = utc_now()
             else:
                 draft.status = "rejected"

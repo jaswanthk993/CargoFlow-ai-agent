@@ -4,6 +4,7 @@ from app.models.agent import AgentRun, Workflow
 from app.models.audit_event import AuditEvent
 from app.models.document import Document, ExtractedField
 from app.models.exception import ShipmentException
+from app.models.integration import IntegrationEndpoint, WebhookEvent
 from app.models.job import BackgroundJob
 from app.models.notification import Notification
 from app.models.organization import Organization
@@ -30,6 +31,8 @@ __all__ = [
     "Workflow",
     "AgentRun",
     "BackgroundJob",
+    "IntegrationEndpoint",
+    "WebhookEvent",
     "Notification",
     "Investigation",
     "ResolutionPlan",

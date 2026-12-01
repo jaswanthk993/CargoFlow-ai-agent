@@ -95,6 +95,24 @@ class Settings(BaseSettings):
     worker_max_retries: int = 3
     worker_backoff_base_seconds: int = 5
 
+    # Email / SMTP Delivery (Phase 3)
+    email_provider: Literal["local", "smtp"] = "local"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = "noreply@cargoflow.local"
+    smtp_use_tls: bool = True
+
+    # Enterprise Identity / OIDC SSO (Phase 3)
+    oidc_enabled: bool = False
+    oidc_provider_name: str = "Enterprise SSO"
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_authorize_url: str = ""
+    oidc_token_url: str = ""
+    oidc_userinfo_url: str = ""
+
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     @model_validator(mode="after")
