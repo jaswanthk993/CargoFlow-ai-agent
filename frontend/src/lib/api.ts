@@ -286,6 +286,8 @@ export const resolutionsApi = {
     apiRequest<Investigation[]>(`/exceptions/${exceptionId}/investigations`),
   generatePlan: (exceptionId: string) =>
     apiRequest<ResolutionPlan>(`/exceptions/${exceptionId}/resolution-plan`, { method: 'POST' }),
+  coordinate: (exceptionId: string) =>
+    apiRequest<ResolutionPlan>(`/exceptions/${exceptionId}/coordinate`, { method: 'POST' }),
   listPlans: (exceptionId: string) =>
     apiRequest<ResolutionPlan[]>(`/exceptions/${exceptionId}/plans`),
   draftCommunication: (exceptionId: string, channel: string, recipient?: string) =>
@@ -332,6 +334,8 @@ export const resolutionsApi = {
       method: 'POST',
       body: JSON.stringify({ note, document_id: documentId || null }),
     }),
+  executeAction: (actionId: string) =>
+    apiRequest<CorrectiveAction>(`/actions/${actionId}/execute`, { method: 'POST' }),
   verifyException: (exceptionId: string) =>
     apiRequest<VerificationResult>(`/exceptions/${exceptionId}/verify`, { method: 'POST' }),
   listAuditEvents: (params: { event_type?: string; entity_type?: string; limit?: number } = {}) => {
@@ -422,4 +426,36 @@ export const enterpriseApi = {
       body: JSON.stringify(payload),
     }),
   analytics: () => apiRequest<EnterpriseAnalytics>('/enterprise/analytics'),
+};
+
+export interface DemoStatusResponse {
+  shipment_reference: string;
+  exists: boolean;
+  shipment_id: string | null;
+  latest_exception_id: string | null;
+  ai_provider: string;
+  is_deterministic_mode: boolean;
+  gemini_configured: boolean;
+}
+
+export interface DemoResetResponse {
+  shipment_id: string;
+  shipment_reference: string;
+  workflow_id: string;
+  exception_ids: string[];
+  ai_provider: string;
+  is_deterministic_mode: boolean;
+  message: string;
+}
+
+export const demoApi = {
+  status: () => apiRequest<DemoStatusResponse>('/demo/status'),
+  reset: () => apiRequest<DemoResetResponse>('/demo/reset', { method: 'POST' }),
+  submitCorrectedEvidence: () =>
+    apiRequest<{
+      shipment_id: string;
+      corrected_document_id: string;
+      updated_actions: number;
+      message: string;
+    }>('/demo/submit-corrected-evidence', { method: 'POST' }),
 };

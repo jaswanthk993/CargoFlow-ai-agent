@@ -92,10 +92,36 @@ export function AgentActivityPage() {
                       {run.model_name ? (
                         <>
                           <span>•</span>
-                          <span>Model: {run.model_name}</span>
+                          <Badge tone={run.model_name.includes('gemini') ? 'info' : 'neutral'}>
+                            {run.model_name.includes('gemini') ? 'Gemini' : 'Deterministic'}: {run.model_name}
+                          </Badge>
                         </>
                       ) : null}
                     </div>
+                    <details className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                      <summary className="cursor-pointer font-medium text-slate-700">
+                        Execution I/O &amp; Evidence Trace
+                      </summary>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <p className="font-semibold text-slate-700">Input Received</p>
+                          <pre className="mt-1 max-h-32 overflow-auto rounded bg-white p-2 text-[10px]">
+                            {JSON.stringify(run.input_reference, null, 2)}
+                          </pre>
+                        </div>
+                        <div>
+                          <p className="font-semibold text-slate-700">Output Produced</p>
+                          <pre className="mt-1 max-h-32 overflow-auto rounded bg-white p-2 text-[10px]">
+                            {JSON.stringify(run.output_reference ?? {}, null, 2)}
+                          </pre>
+                        </div>
+                      </div>
+                      {run.evidence_ids.length > 0 ? (
+                        <p className="mt-2 text-[10px] text-slate-500">
+                          Evidence IDs: {run.evidence_ids.join(', ')}
+                        </p>
+                      ) : null}
+                    </details>
                     {run.error_message ? (
                       <p className="text-xs text-rose-600">{run.error_message}</p>
                     ) : null}

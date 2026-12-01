@@ -85,6 +85,21 @@ def create_resolution_plan(
     return ResolutionPlanResponse.model_validate(plan)
 
 
+@router.post("/exceptions/{exception_id}/coordinate", response_model=ResolutionPlanResponse, status_code=status.HTTP_201_CREATED)
+def coordinate_exception(
+    exception_id: uuid.UUID,
+    current_user: User = Depends(
+        require_roles(UserRole.ADMIN, UserRole.OPS_MANAGER, UserRole.COORDINATOR)
+    ),
+    db: Session = Depends(get_db),
+) -> ResolutionPlanResponse:
+    """Coordinate InvestigationAgent -> ResolutionPlanningAgent handoff, stopping at human approval."""
+    plan = resolution_service.coordinate_exception_resolution(
+        db, exception_id=exception_id, current_user=current_user
+    )
+    return ResolutionPlanResponse.model_validate(plan)
+
+
 @router.get("/exceptions/{exception_id}/plans", response_model=list[ResolutionPlanResponse])
 def list_plans(
     exception_id: uuid.UUID,
@@ -268,6 +283,21 @@ def attach_evidence(
         db, action_id=action_id, current_user=current_user, payload=payload
     )
     return CorrectiveActionResponse.model_validate(updated)
+
+
+@router.post("/actions/{action_id}/execute", response_model=CorrectiveActionResponse)
+def execute_action(
+    action_id: uuid.UUID,
+    current_user: User = Depends(
+        require_roles(UserRole.ADMIN, UserRole.OPS_MANAGER, UserRole.COORDINATOR)
+    ),
+    db: Session = Depends(get_db),
+) -> CorrectiveActionResponse:
+    """Execute an approved corrective action via its assigned AI agent (simulated integration)."""
+    executed = resolution_service.execute_corrective_action(
+        db, action_id=action_id, current_user=current_user
+    )
+    return CorrectiveActionResponse.model_validate(executed)
 
 
 @router.post("/exceptions/{exception_id}/verify", response_model=VerificationResultResponse)

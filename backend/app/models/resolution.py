@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Text, Uuid
+from sqlalchemy import Boolean, JSON, DateTime, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, TimestampMixin, UUIDPrimaryKeyMixin, utc_now
@@ -83,6 +83,14 @@ class CorrectiveAction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     completion_evidence: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    assigned_agent: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    execution_status: Mapped[str] = mapped_column(String(32), nullable=False, default="not_executed")
+    approval_reference: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    input_evidence: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    output_evidence: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_details: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class CommunicationDraft(UUIDPrimaryKeyMixin, TimestampMixin, Base):

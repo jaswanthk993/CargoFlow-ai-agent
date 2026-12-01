@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   AlertOctagon,
@@ -7,16 +7,24 @@ import {
   CheckCircle2,
   Clock,
   Package,
+  Play,
+  RotateCcw,
   ShieldAlert,
   Truck,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ShipmentStatusBadge, formatDateTime } from '@/components/ui/status-badge';
-import { dashboardApi, enterpriseApi, shipmentsApi } from '@/lib/api';
+import { useAuth } from '@/context/AuthContext';
+import { dashboardApi, demoApi, enterpriseApi, shipmentsApi } from '@/lib/api';
 
 export function DashboardPage() {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const canRunDemo = user?.role === 'admin' || user?.role === 'ops_manager' || user?.role === 'coordinator';
+
   const summaryQuery = useQuery({
     queryKey: ['dashboard', 'summary'],
     queryFn: dashboardApi.summary,
@@ -37,10 +45,34 @@ export function DashboardPage() {
     queryKey: ['enterprise', 'analytics'],
     queryFn: enterpriseApi.analytics,
   });
+  const demoStatusQuery = useQuery({
+    queryKey: ['demo', 'status'],
+    queryFn: demoApi.status,
+  });
+
+  const invalidateDashboard = () => {
+    void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    void queryClient.invalidateQueries({ queryKey: ['shipments'] });
+    void queryClient.invalidateQueries({ queryKey: ['exceptions'] });
+    void queryClient.invalidateQueries({ queryKey: ['demo'] });
+    void queryClient.invalidateQueries({ queryKey: ['enterprise'] });
+    void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+  };
+
+  const resetDemoMutation = useMutation({
+    mutationFn: demoApi.reset,
+    onSuccess: invalidateDashboard,
+  });
+
+  const submitCorrectedMutation = useMutation({
+    mutationFn: demoApi.submitCorrectedEvidence,
+    onSuccess: invalidateDashboard,
+  });
 
   const summary = summaryQuery.data;
   const analytics = analyticsQuery.data;
   const enterprise = enterpriseQuery.data;
+  const demoStatus = demoStatusQuery.data;
 
   const kpis = [
     {
@@ -120,6 +152,61 @@ export function DashboardPage() {
           Failed to load dashboard summary. Please refresh or verify backend connectivity.
         </div>
       ) : null}
+
+      <Card className="border-indigo-200 bg-indigo-50/40">
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 py-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-slate-900">
+                Dubai Logistics Demo ({demoStatus?.shipment_reference ?? 'CF-DXB-2026-001'})
+              </span>
+              <Badge tone={demoStatus?.is_deterministic_mode ? 'neutral' : 'info'}>
+                {demoStatus?.is_deterministic_mode
+                  ? 'Offline Deterministic Mode'
+                  : `AI Provider: ${demoStatus?.ai_provider ?? 'local'}`}
+              </Badge>
+            </div>
+            <p className="text-xs text-slate-600">
+              Shanghai &rarr; Jebel Ali Port, Dubai • Industrial precision valves (500 vs 450 units + ETA 28 Nov &rarr; 30 Nov)
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canRunDemo ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={resetDemoMutation.isPending}
+                  onClick={() => resetDemoMutation.mutate()}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {resetDemoMutation.isPending ? 'Resetting Demo...' : 'Reset / Seed Dubai Demo'}
+                </Button>
+                {demoStatus?.exists ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={submitCorrectedMutation.isPending}
+                    onClick={() => submitCorrectedMutation.mutate()}
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    {submitCorrectedMutation.isPending ? 'Uploading...' : 'Submit Corrected 450-Unit Invoice'}
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
+            {demoStatus?.latest_exception_id ? (
+              <Link
+                to={`/exceptions/${demoStatus.latest_exception_id}`}
+                className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-50"
+              >
+                Open Demo Exception
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            ) : null}
+          </div>
+        </CardContent>
+      </Card>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {kpis.map((kpi) => {
@@ -302,8 +389,25 @@ export function DashboardPage() {
                         ? `${analytics.avg_resolution_hours}h`
                         : '—'}
                     </p>
-                    <p className="text-[11px] text-slate-400">Closed exceptions</p>
+                    <p className="text-[11px] text-slate-400">
+                      Success {analytics.resolution_success_rate ?? 0}% • Failed verifications:{' '}
+                      {analytics.failed_verification_attempts ?? 0}
+                    </p>
                   </div>
+                </div>
+                <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
+                  <p className="font-semibold text-slate-800">
+                    Doc Discrepancy Rate: {analytics.document_discrepancy_rate ?? 0}% • Human Intervention:{' '}
+                    {analytics.human_intervention_rate ?? 0}%
+                  </p>
+                  {analytics.financial_impact ? (
+                    <p className="mt-1 text-slate-500">
+                      Financial Impact:{' '}
+                      {analytics.financial_impact.has_measured_values
+                        ? `Measured \$${analytics.financial_impact.measured_invoice_exposure_usd}`
+                        : analytics.financial_impact.basis_note}
+                    </p>
+                  ) : null}
                 </div>
               </div>
 

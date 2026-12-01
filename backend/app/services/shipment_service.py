@@ -17,6 +17,7 @@ from app.models.user import User
 from app.schemas.shipment import (
     CategoryCount,
     DashboardSummaryResponse,
+    FinancialImpactSummary,
     OperationalAnalyticsResponse,
     ShipmentCreate,
     ShipmentEventCreate,
@@ -425,7 +426,14 @@ def get_operational_analytics(
     runs_total = len(agent_runs)
     runs_succeeded = sum(1 for r in agent_runs if r.status in {"completed", "succeeded"})
     runs_failed = sum(1 for r in agent_runs if r.status == "failed")
-    latencies = [int(r.latency_ms) for r in agent_runs if r.latency_ms is not None]
+    latencies: list[float] = []
+    for r in agent_runs:
+        if r.started_at and r.completed_at:
+            st = r.started_at if r.started_at.tzinfo else r.started_at.replace(tzinfo=timezone.utc)
+            en = r.completed_at if r.completed_at.tzinfo else r.completed_at.replace(tzinfo=timezone.utc)
+            ms = (en - st).total_seconds() * 1000.0
+            if ms >= 0:
+                latencies.append(ms)
     avg_latency = round(sum(latencies) / len(latencies), 1) if latencies else 0.0
 
     action_rows = db.execute(
@@ -465,6 +473,64 @@ def get_operational_analytics(
         round(sum(resolution_hours) / len(resolution_hours), 2) if resolution_hours else None
     )
 
+    failed_verifications = (
+        db.scalar(
+            select(func.count(AuditEvent.id)).where(
+                AuditEvent.organization_id == organization_id,
+                AuditEvent.event_type == "verification.failed",
+            )
+        )
+        or 0
+    )
+    total_exceptions = sum(exceptions_by_status.values())
+    resolved_count = exceptions_by_status.get("resolved", 0)
+    resolution_success_rate = (
+        round((resolved_count / total_exceptions) * 100.0, 1) if total_exceptions else 0.0
+    )
+
+    total_shipments = (
+        db.scalar(
+            select(func.count(Shipment.id)).where(Shipment.organization_id == organization_id)
+        )
+        or 0
+    )
+    doc_disc_shipments = (
+        db.scalar(
+            select(func.count(func.distinct(ShipmentException.shipment_id))).where(
+                ShipmentException.organization_id == organization_id,
+                ShipmentException.exception_type.in_(
+                    [
+                        "quantity_mismatch",
+                        "weight_mismatch",
+                        "shipment_reference_mismatch",
+                        "document_discrepancy",
+                        "missing_document",
+                    ]
+                ),
+            )
+        )
+        or 0
+    )
+    document_discrepancy_rate = (
+        round((int(doc_disc_shipments) / int(total_shipments)) * 100.0, 1)
+        if total_shipments
+        else 0.0
+    )
+    decided_approvals = approval_counts.get("approved", 0) + approval_counts.get("rejected", 0)
+    human_intervention_rate = (
+        round((decided_approvals / total_exceptions) * 100.0, 1) if total_exceptions else 0.0
+    )
+
+    financial_impact = FinancialImpactSummary(
+        measured_invoice_exposure_usd=None,
+        estimated_potential_loss_usd=None,
+        estimated_savings_usd=None,
+        has_measured_values=False,
+        basis_note=(
+            "No verified invoice currency totals extracted yet; CargoFlow does not fabricate financial exposure or savings."
+        ),
+    )
+
     return OperationalAnalyticsResponse(
         exceptions_by_severity=exceptions_by_severity,
         exceptions_by_status=exceptions_by_status,
@@ -481,4 +547,9 @@ def get_operational_analytics(
         approvals_approved=approval_counts.get("approved", 0),
         approvals_rejected=approval_counts.get("rejected", 0),
         avg_resolution_hours=avg_resolution_hours,
+        failed_verification_attempts=int(failed_verifications),
+        resolution_success_rate=resolution_success_rate,
+        document_discrepancy_rate=document_discrepancy_rate,
+        human_intervention_rate=human_intervention_rate,
+        financial_impact=financial_impact,
     )

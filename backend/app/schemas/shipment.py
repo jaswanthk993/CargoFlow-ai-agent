@@ -149,8 +149,16 @@ class CategoryCount(BaseModel):
     count: int
 
 
+class FinancialImpactSummary(BaseModel):
+    measured_invoice_exposure_usd: float | None = None
+    estimated_potential_loss_usd: float | None = None
+    estimated_savings_usd: float | None = None
+    has_measured_values: bool = False
+    basis_note: str
+
+
 class OperationalAnalyticsResponse(BaseModel):
-    """Phase 2 operational analytics breakdown."""
+    """Phase 2 & Hackathon operational intelligence analytics breakdown."""
 
     exceptions_by_severity: dict[str, int]
     exceptions_by_status: dict[str, int]
@@ -167,3 +175,8 @@ class OperationalAnalyticsResponse(BaseModel):
     approvals_approved: int
     approvals_rejected: int
     avg_resolution_hours: float | None = None
+    failed_verification_attempts: int = 0
+    resolution_success_rate: float = 0.0
+    document_discrepancy_rate: float = 0.0
+    human_intervention_rate: float = 0.0
+    financial_impact: FinancialImpactSummary | None = None

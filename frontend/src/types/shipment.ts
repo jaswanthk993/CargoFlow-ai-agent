@@ -120,4 +120,15 @@ export interface OperationalAnalytics {
   approvals_approved: number;
   approvals_rejected: number;
   avg_resolution_hours: number | null;
+  failed_verification_attempts?: number;
+  resolution_success_rate?: number;
+  document_discrepancy_rate?: number;
+  human_intervention_rate?: number;
+  financial_impact?: {
+    measured_invoice_exposure_usd: number | null;
+    estimated_potential_loss_usd: number | null;
+    estimated_savings_usd: number | null;
+    has_measured_values: boolean;
+    basis_note: string;
+  } | null;
 }

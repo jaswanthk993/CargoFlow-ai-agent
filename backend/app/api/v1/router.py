@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.api.v1.agents import router as agents_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.dashboard import router as dashboard_router
+from app.api.v1.demo import router as demo_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.enterprise import router as enterprise_router
 from app.api.v1.exceptions import router as exceptions_router
@@ -28,3 +29,4 @@ api_v1_router.include_router(jobs_router)
 api_v1_router.include_router(notifications_router)
 api_v1_router.include_router(integrations_router)
 api_v1_router.include_router(enterprise_router)
+api_v1_router.include_router(demo_router)

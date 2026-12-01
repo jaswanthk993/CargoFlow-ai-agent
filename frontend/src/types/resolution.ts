@@ -49,6 +49,21 @@ export interface CorrectiveAction {
     attached_at: string;
   }[];
   completed_at: string | null;
+  assigned_agent?: string | null;
+  execution_status?: string;
+  approval_reference?: string | null;
+  input_evidence?: Record<string, unknown>[];
+  output_evidence?: {
+    agent_run_id?: string;
+    agent_name?: string;
+    is_simulated?: boolean;
+    summary?: string;
+    evidence_ids?: string[];
+    executed_at?: string;
+  }[];
+  is_simulated?: boolean;
+  executed_at?: string | null;
+  error_details?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -96,6 +111,11 @@ export interface VerificationResult {
   remaining_discrepancies: string[];
   incomplete_actions: number;
   human_review_required: boolean;
+  verified_at?: string | null;
+  evidence_references?: string[];
+  criteria_evaluated?: string[];
+  criteria_passed?: string[];
+  criteria_failed?: string[];
 }
 
 export interface AuditEventItem {

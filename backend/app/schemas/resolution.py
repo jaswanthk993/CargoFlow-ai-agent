@@ -35,6 +35,10 @@ class PlannedActionSchema(BaseModel):
     responsible_stakeholder: str
     priority: str = "high"
     expected_completion_hours: int = 24
+    rationale: str = ""
+    dependencies: list[str] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
+    alternatives: list[str] = Field(default_factory=list)
 
 
 class ResolutionPlanOutputSchema(BaseModel):
@@ -43,6 +47,7 @@ class ResolutionPlanOutputSchema(BaseModel):
     summary: str
     recommended_actions: list[PlannedActionSchema] = Field(default_factory=list)
     verification_criteria: list[str] = Field(default_factory=list)
+    estimated_financial_exposure: str = "Unknown (insufficient invoice unit-value data)"
     requires_approval: bool = True
 
 
@@ -121,6 +126,14 @@ class CorrectiveActionResponse(BaseModel):
     status: str
     completion_evidence: list[dict[str, Any]]
     completed_at: datetime | None
+    assigned_agent: str | None = None
+    execution_status: str = "not_executed"
+    approval_reference: uuid.UUID | None = None
+    input_evidence: list[dict[str, Any]] = Field(default_factory=list)
+    output_evidence: list[dict[str, Any]] = Field(default_factory=list)
+    is_simulated: bool = False
+    executed_at: datetime | None = None
+    error_details: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -173,6 +186,11 @@ class VerificationResultResponse(BaseModel):
     remaining_discrepancies: list[str]
     incomplete_actions: int
     human_review_required: bool
+    verified_at: datetime | None = None
+    evidence_references: list[str] = Field(default_factory=list)
+    criteria_evaluated: list[str] = Field(default_factory=list)
+    criteria_passed: list[str] = Field(default_factory=list)
+    criteria_failed: list[str] = Field(default_factory=list)
 
 
 class AuditEventResponse(BaseModel):

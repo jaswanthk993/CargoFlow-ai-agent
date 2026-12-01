@@ -132,6 +132,16 @@ export function ExceptionDetailPage() {
     onSuccess: invalidateAll,
   });
 
+  const executeActionMutation = useMutation({
+    mutationFn: (actionId: string) => resolutionsApi.executeAction(actionId),
+    onSuccess: invalidateAll,
+  });
+
+  const coordinateMutation = useMutation({
+    mutationFn: () => resolutionsApi.coordinate(exceptionId),
+    onSuccess: invalidateAll,
+  });
+
   if (excQuery.isLoading) {
     return <p className="text-sm text-slate-500">Loading exception...</p>;
   }
@@ -152,6 +162,8 @@ export function ExceptionDetailPage() {
     editDraftMutation.error ??
     evidenceMutation.error ??
     completeActionMutation.error ??
+    executeActionMutation.error ??
+    coordinateMutation.error ??
     verifyMutation.error;
 
   function startEditDraft(draft: CommunicationDraft) {
@@ -198,6 +210,15 @@ export function ExceptionDetailPage() {
             >
               <ClipboardList className="h-4 w-4" />
               {planMutation.isPending ? 'Planning...' : 'Generate Resolution Plan'}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={coordinateMutation.isPending}
+              onClick={() => coordinateMutation.mutate()}
+            >
+              <Bot className="h-4 w-4" />
+              {coordinateMutation.isPending ? 'Coordinating...' : 'Investigate & Plan'}
             </Button>
             <Button
               size="sm"
@@ -270,6 +291,20 @@ export function ExceptionDetailPage() {
             Verification {verifyMutation.data.verified ? 'Passed — Exception Resolved' : 'Failed — Exception Kept Open'}
           </p>
           <p className="mt-1 text-xs">{verifyMutation.data.reason}</p>
+          {verifyMutation.data.criteria_evaluated?.length ? (
+            <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+              {verifyMutation.data.criteria_passed?.map((c) => (
+                <Badge key={c} tone="success">
+                  ✓ {c.replace(/_/g, ' ')}
+                </Badge>
+              ))}
+              {verifyMutation.data.criteria_failed?.map((c) => (
+                <Badge key={c} tone="danger">
+                  ✗ {c.replace(/_/g, ' ')}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
           {verifyMutation.data.remaining_discrepancies.length > 0 ? (
             <ul className="mt-2 list-disc pl-5 text-xs">
               {verifyMutation.data.remaining_discrepancies.map((item) => (
@@ -555,10 +590,26 @@ export function ExceptionDetailPage() {
                     <p className="text-sm font-semibold text-slate-900">{act.title}</p>
                     <p className="text-slate-600">{act.description}</p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={act.status === 'completed' ? 'success' : 'warning'}>
                       {act.status.replace(/_/g, ' ')}
                     </Badge>
+                    {act.execution_status === 'executed' ? (
+                      <Badge tone="info">
+                        {act.is_simulated ? 'Executed (Simulated)' : 'Executed'}
+                      </Badge>
+                    ) : null}
+                    {canMutate && act.execution_status !== 'executed' && act.status !== 'completed' ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={executeActionMutation.isPending}
+                        onClick={() => executeActionMutation.mutate(act.id)}
+                      >
+                        <Bot className="h-3.5 w-3.5" />
+                        Execute Action (Simulated)
+                      </Button>
+                    ) : null}
                     {canMutate && act.status !== 'completed' ? (
                       <Button
                         size="sm"
@@ -572,9 +623,19 @@ export function ExceptionDetailPage() {
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Assigned: {act.assigned_to} • Priority: {act.priority} • Evidence attached:{' '}
+                  Assigned: {act.assigned_agent ?? act.assigned_to} • Priority: {act.priority} • Evidence attached:{' '}
                   {act.completion_evidence.length}
+                  {act.approval_reference ? ` • Approval Ref: ${act.approval_reference.slice(0, 8)}` : ''}
                 </p>
+                {act.output_evidence?.length ? (
+                  <div className="rounded-md bg-slate-50 p-2 text-[11px] text-slate-600">
+                    {act.output_evidence.map((oe, i) => (
+                      <p key={i}>
+                        <strong>{oe.agent_name}</strong> ({oe.is_simulated ? 'Simulated' : 'Live'}): {oe.summary}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
                 {canMutate ? (
                   <div className="flex gap-2 pt-1">
                     <Input

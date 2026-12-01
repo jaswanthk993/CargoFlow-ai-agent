@@ -312,6 +312,10 @@ class ResolutionPlanningAgent(BaseAgent):
                     responsible_stakeholder="Logistics Coordinator",
                     priority="high",
                     expected_completion_hours=12,
+                    rationale="Reconciling physical tally against commercial invoice prevents customs clearance holds.",
+                    dependencies=["Human approval of resolution plan"],
+                    risks=["Customs inspection delay if invoice remains mismatched"],
+                    alternatives=["Issue split-shipment commercial addendum if remaining units ship later"],
                 ),
                 PlannedActionSchema(
                     title="Upload corrected or amended shipping document",
@@ -319,6 +323,10 @@ class ResolutionPlanningAgent(BaseAgent):
                     responsible_stakeholder="Importer / Supplier",
                     priority="high",
                     expected_completion_hours=24,
+                    rationale="Verification requires updated cross-document alignment with zero open variance.",
+                    dependencies=["Supplier written quantity confirmation"],
+                    risks=["Supplier turnaround delay"],
+                    alternatives=["Attach formal credit note + amended invoice"],
                 ),
             ]
             criteria = [

@@ -6,7 +6,10 @@ import uuid
 from sqlalchemy import select
 
 from app.agents.base_agent import AgentInput, AgentOutput, BaseAgent
+from app.core.database import utc_now
+from app.models.document import Document
 from app.models.resolution import CorrectiveAction, ResolutionPlan
+from app.models.shipment import ShipmentEvent
 from app.services import exception_service, shipment_service, validation_service
 from app.tools.base_tool import BaseTool, ToolContext, ToolRegistry
 
@@ -26,55 +29,84 @@ class EvaluateResolutionCriteriaTool(BaseTool):
             ctx.db, exception_id=exception_id, organization_id=ctx.organization_id
         )
 
-        # 1. Check resolution plan approval status if plans exist
+        criteria_evaluated: list[str] = []
+        criteria_passed: list[str] = []
+        criteria_failed: list[str] = []
+        remaining_discrepancies: list[str] = []
+        evidence_references: list[str] = []
+        incomplete_count = 0
+
+        # Criterion 1: Resolution plan approved
+        criteria_evaluated.append("resolution_plan_approved")
         plans = ctx.db.scalars(
             select(ResolutionPlan)
             .where(ResolutionPlan.exception_id == exc.id)
             .order_by(ResolutionPlan.plan_version.desc())
         ).all()
         if plans and plans[0].approval_status != "approved":
-            return {
-                "verified": False,
-                "reason": f"Latest resolution plan v{plans[0].plan_version} is '{plans[0].approval_status}', not approved.",
-                "remaining_discrepancies": [f"Resolution plan v{plans[0].plan_version} awaits approval"],
-                "incomplete_actions": 0,
-                "human_review_required": True,
-            }
+            criteria_failed.append("resolution_plan_approved")
+            remaining_discrepancies.append(f"Resolution plan v{plans[0].plan_version} awaits approval")
+        else:
+            criteria_passed.append("resolution_plan_approved")
 
-        # 2. Check corrective actions completion & evidence
+        # Criterion 2: Corrective actions exist and are completed
+        criteria_evaluated.append("corrective_actions_completed")
         actions = ctx.db.scalars(
             select(CorrectiveAction).where(CorrectiveAction.exception_id == exc.id)
         ).all()
         incomplete = [a for a in actions if a.status not in {"completed", "cancelled"}]
-        if incomplete:
-            return {
-                "verified": False,
-                "reason": f"{len(incomplete)} corrective action(s) remain incomplete.",
-                "remaining_discrepancies": [f"Incomplete action: {a.title} ({a.status})" for a in incomplete],
-                "incomplete_actions": len(incomplete),
-                "human_review_required": True,
-            }
-
+        incomplete_count = len(incomplete)
         if not actions:
-            return {
-                "verified": False,
-                "reason": "No completed corrective actions found to verify resolution.",
-                "remaining_discrepancies": ["At least one approved & completed corrective action is required"],
-                "incomplete_actions": 0,
-                "human_review_required": True,
-            }
+            criteria_failed.append("corrective_actions_completed")
+            remaining_discrepancies.append("At least one approved & completed corrective action is required")
+        elif incomplete:
+            criteria_failed.append("corrective_actions_completed")
+            remaining_discrepancies.extend(
+                [f"Incomplete action: {a.title} ({a.status})" for a in incomplete]
+            )
+        else:
+            criteria_passed.append("corrective_actions_completed")
 
-        actions_with_evidence = [a for a in actions if a.status == "completed" and len(a.completion_evidence or []) > 0]
+        # Criterion 3: Supporting evidence exists and belongs to the same shipment/org
+        criteria_evaluated.append("completion_evidence_verified")
+        actions_with_evidence = [
+            a for a in actions if a.status == "completed" and len(a.completion_evidence or []) > 0
+        ]
+        invalid_doc_refs: list[str] = []
+        for act in actions_with_evidence:
+            for item in act.completion_evidence or []:
+                doc_id_raw = item.get("document_id")
+                if doc_id_raw:
+                    try:
+                        doc_uuid = uuid.UUID(str(doc_id_raw))
+                        doc = ctx.db.scalar(
+                            select(Document).where(
+                                Document.id == doc_uuid,
+                                Document.organization_id == ctx.organization_id,
+                                Document.shipment_id == ship.id,
+                            )
+                        )
+                        if doc is None:
+                            invalid_doc_refs.append(str(doc_id_raw))
+                        else:
+                            evidence_references.append(f"doc:{doc.id}")
+                    except ValueError:
+                        invalid_doc_refs.append(str(doc_id_raw))
+                elif item.get("note"):
+                    evidence_references.append(f"action:{act.id}")
+
         if not actions_with_evidence:
-            return {
-                "verified": False,
-                "reason": "Completed corrective actions lack attached supporting evidence.",
-                "remaining_discrepancies": ["Attach supporting evidence to completed corrective actions"],
-                "incomplete_actions": 0,
-                "human_review_required": True,
-            }
+            criteria_failed.append("completion_evidence_verified")
+            remaining_discrepancies.append("Attach supporting evidence to completed corrective actions")
+        elif invalid_doc_refs:
+            criteria_failed.append("completion_evidence_verified")
+            remaining_discrepancies.append(
+                f"Attached evidence document(s) not found on shipment {ship.shipment_reference}: {', '.join(invalid_doc_refs)}"
+            )
+        else:
+            criteria_passed.append("completion_evidence_verified")
 
-        # 3. Re-evaluate cross-document state for document/quantity/weight/ref exceptions
+        # Criterion 4: Re-run deterministic cross-document validation on latest docs
         doc_categories = {
             "quantity_mismatch",
             "weight_mismatch",
@@ -83,6 +115,7 @@ class EvaluateResolutionCriteriaTool(BaseTool):
             "document_discrepancy",
         }
         if exc.exception_type in doc_categories:
+            criteria_evaluated.append("cross_document_revalidation_clean")
             _, discrepancies = validation_service.evaluate_shipment_documents(ctx.db, shipment=ship)
             matching_remaining = [
                 d.description
@@ -90,26 +123,22 @@ class EvaluateResolutionCriteriaTool(BaseTool):
                 if d.exception_type.value == exc.exception_type
             ]
             if matching_remaining:
-                return {
-                    "verified": False,
-                    "reason": "Re-validation of latest shipment documents still detects the discrepancy.",
-                    "remaining_discrepancies": matching_remaining,
-                    "incomplete_actions": 0,
-                    "human_review_required": True,
-                }
+                criteria_failed.append("cross_document_revalidation_clean")
+                remaining_discrepancies.extend(matching_remaining)
+            else:
+                criteria_passed.append("cross_document_revalidation_clean")
 
-        if exc.exception_type == "customs_documentation_issue" and ship.status == "customs_hold":
-            return {
-                "verified": False,
-                "reason": "Shipment remains on customs_hold status.",
-                "remaining_discrepancies": ["Shipment status is still customs_hold"],
-                "incomplete_actions": 0,
-                "human_review_required": True,
-            }
+        # Criterion 5: Customs hold / delay shipment event verification
+        if exc.exception_type == "customs_documentation_issue":
+            criteria_evaluated.append("customs_hold_cleared")
+            if ship.status == "customs_hold":
+                criteria_failed.append("customs_hold_cleared")
+                remaining_discrepancies.append("Shipment status is still customs_hold")
+            else:
+                criteria_passed.append("customs_hold_cleared")
 
         if exc.exception_type in {"shipment_delay", "eta_change"} and ship.status == "delayed":
-            from app.models.shipment import ShipmentEvent
-
+            criteria_evaluated.append("post_exception_eta_or_arrival_event")
             post_events = ctx.db.scalars(
                 select(ShipmentEvent).where(
                     ShipmentEvent.shipment_id == ship.id,
@@ -118,22 +147,30 @@ class EvaluateResolutionCriteriaTool(BaseTool):
                 )
             ).all()
             if not post_events:
-                return {
-                    "verified": False,
-                    "reason": "Shipment remains delayed without a post-exception ETA confirmation or arrival milestone.",
-                    "remaining_discrepancies": [
-                        "Record updated ETA confirmation or delivery milestone on shipment timeline"
-                    ],
-                    "incomplete_actions": 0,
-                    "human_review_required": True,
-                }
+                criteria_failed.append("post_exception_eta_or_arrival_event")
+                remaining_discrepancies.append(
+                    "Record updated ETA confirmation or delivery milestone on shipment timeline"
+                )
+            else:
+                criteria_passed.append("post_exception_eta_or_arrival_event")
+
+        verified = len(criteria_failed) == 0
+        if verified:
+            reason = "Updated evidence and completed corrective actions satisfy all verification criteria."
+        else:
+            reason = remaining_discrepancies[0] if remaining_discrepancies else "Verification criteria failed."
 
         return {
-            "verified": True,
-            "reason": "Updated evidence and completed corrective actions satisfy all verification criteria.",
-            "remaining_discrepancies": [],
-            "incomplete_actions": 0,
-            "human_review_required": False,
+            "verified": verified,
+            "verified_at": utc_now().isoformat(),
+            "reason": reason,
+            "remaining_discrepancies": remaining_discrepancies,
+            "incomplete_actions": incomplete_count,
+            "human_review_required": not verified,
+            "evidence_references": list(dict.fromkeys(evidence_references)),
+            "criteria_evaluated": criteria_evaluated,
+            "criteria_passed": criteria_passed,
+            "criteria_failed": criteria_failed,
         }
 
 
@@ -164,7 +201,12 @@ class VerificationAgent(BaseAgent):
             shipment_id=input_data.shipment_id,
             exception_id=input_data.exception_id,
         )
-        evidence_ids = [d["id"] for d in docs_ctx.get("documents", [])]
+        evidence_ids = list(
+            dict.fromkeys(
+                [d["id"] for d in docs_ctx.get("documents", [])]
+                + list(ver_res.get("evidence_references", []))
+            )
+        )
         return AgentOutput(
             status="completed",
             result=ver_res,

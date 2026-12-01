@@ -503,6 +503,9 @@ def decide_approval(
                             priority=str(act.get("priority", "high")),
                             due_date=utc_now() + timedelta(hours=hours),
                             status=CorrectiveActionStatus.PENDING.value,
+                            approval_reference=approval.id,
+                            input_evidence=list(exc.supporting_evidence or []),
+                            execution_status="not_executed",
                         )
                     )
             else:
@@ -614,9 +617,14 @@ def attach_action_evidence(
         raise NotFoundError("Corrective action not found")
 
     if payload.document_id is not None:
-        get_document_for_org(
+        doc = get_document_for_org(
             db, document_id=payload.document_id, organization_id=current_user.organization_id
         )
+        exc_obj = get_exception_for_org(
+            db, exception_id=action.exception_id, organization_id=current_user.organization_id
+        )
+        if doc.shipment_id != exc_obj.shipment_id:
+            raise ConflictError("Evidence document belongs to a different shipment than this exception.")
 
     evidence = list(action.completion_evidence or [])
     evidence.append(
@@ -641,6 +649,116 @@ def attach_action_evidence(
         entity_type="corrective_action",
         entity_id=str(action.id),
         event_payload={"document_id": str(payload.document_id) if payload.document_id else None},
+    )
+    db.commit()
+    db.refresh(action)
+    return action
+
+
+def execute_corrective_action(
+    db: Session,
+    *,
+    action_id: uuid.UUID,
+    current_user: User,
+) -> CorrectiveAction:
+    """Execute an approved corrective action via an authorized agent (simulated external integration)."""
+    action = db.scalar(
+        select(CorrectiveAction).where(
+            CorrectiveAction.id == action_id,
+            CorrectiveAction.organization_id == current_user.organization_id,
+        )
+    )
+    if action is None:
+        raise NotFoundError("Corrective action not found")
+
+    if action.execution_status == "executed":
+        raise ConflictError("Corrective action has already been executed (duplicate execution blocked).")
+
+    # Enforce human approval gate before execution
+    if action.resolution_plan_id is None:
+        raise ConflictError("Corrective action is not linked to an approved resolution plan.")
+    plan = db.scalar(
+        select(ResolutionPlan).where(
+            ResolutionPlan.id == action.resolution_plan_id,
+            ResolutionPlan.organization_id == current_user.organization_id,
+        )
+    )
+    if plan is None or plan.approval_status != "approved" or action.approval_reference is None:
+        raise ConflictError("Human approval is required before executing this corrective action.")
+
+    exc = get_exception_for_org(
+        db, exception_id=action.exception_id, organization_id=current_user.organization_id
+    )
+    wf = _find_workflow_for_exception(
+        db,
+        organization_id=current_user.organization_id,
+        shipment_id=exc.shipment_id,
+        exception_id=exc.id,
+    )
+
+    orchestrator = AgentOrchestrator()
+    title_lower = action.title.lower()
+    is_comm = any(k in title_lower for k in ("supplier", "customer", "email", "request", "notify", "confirm"))
+    agent_name = "communication_agent" if is_comm else "monitoring_agent"
+    context = (
+        {"channel": "customer_email", "recipient": "stakeholder@client.demo"}
+        if is_comm
+        else {"action_id": str(action.id), "action_title": action.title}
+    )
+
+    try:
+        run, output = orchestrator.execute_agent(
+            db,
+            agent_name=agent_name,
+            organization_id=current_user.organization_id,
+            shipment_id=exc.shipment_id,
+            workflow=wf,
+            exception_id=exc.id,
+            task=f"Execute approved action: {action.title}",
+            context=context,
+        )
+    except Exception as err:
+        action.execution_status = "failed"
+        action.error_details = str(err)[:500]
+        action.updated_at = utc_now()
+        db.commit()
+        db.refresh(action)
+        raise
+
+    now = utc_now()
+    action.assigned_agent = agent_name
+    action.execution_status = "executed"
+    action.is_simulated = True
+    action.executed_at = now
+    action.error_details = None
+    action.input_evidence = action.input_evidence or list(exc.supporting_evidence or [])
+    action.output_evidence = [
+        {
+            "agent_run_id": str(run.id),
+            "agent_name": agent_name,
+            "is_simulated": True,
+            "summary": output.result.get("subject") or output.result.get("summary") or f"Simulated execution of '{action.title}'",
+            "evidence_ids": output.evidence_ids,
+            "executed_at": now.isoformat(),
+        }
+    ]
+    if action.status == CorrectiveActionStatus.PENDING.value:
+        action.status = CorrectiveActionStatus.IN_PROGRESS.value
+    action.updated_at = now
+
+    record_audit_event(
+        db,
+        organization_id=current_user.organization_id,
+        actor_type="agent",
+        actor_id=agent_name,
+        event_type="corrective_action.executed",
+        entity_type="corrective_action",
+        entity_id=str(action.id),
+        event_payload={
+            "approval_reference": str(action.approval_reference),
+            "agent_run_id": str(run.id),
+            "is_simulated": True,
+        },
     )
     db.commit()
     db.refresh(action)
@@ -728,4 +846,20 @@ def verify_exception_resolution(
         remaining_discrepancies=list(res.get("remaining_discrepancies", [])),
         incomplete_actions=int(res.get("incomplete_actions", 0)),
         human_review_required=bool(res.get("human_review_required", not verified)),
+        verified_at=res.get("verified_at"),
+        evidence_references=list(res.get("evidence_references", [])),
+        criteria_evaluated=list(res.get("criteria_evaluated", [])),
+        criteria_passed=list(res.get("criteria_passed", [])),
+        criteria_failed=list(res.get("criteria_failed", [])),
     )
+
+
+def coordinate_exception_resolution(
+    db: Session,
+    *,
+    exception_id: uuid.UUID,
+    current_user: User,
+) -> ResolutionPlan:
+    """Run InvestigationAgent -> ResolutionPlanningAgent in sequence, stopping at human approval."""
+    run_exception_investigation(db, exception_id=exception_id, current_user=current_user)
+    return generate_resolution_plan(db, exception_id=exception_id, current_user=current_user)
