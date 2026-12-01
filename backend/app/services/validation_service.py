@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import utc_now
 from app.models.document import Document, ExtractedField
+from app.models.enterprise import AutomationPolicy
 from app.models.exception import ShipmentException
 from app.models.shipment import Shipment, ShipmentEvent
 from app.schemas.document import DocumentType, ProcessingStatus
@@ -81,6 +82,13 @@ def evaluate_shipment_documents(
     discrepancies: list[DiscrepancyItem] = []
     if not docs:
         return 0, discrepancies
+
+    policy = db.scalar(
+        select(AutomationPolicy).where(AutomationPolicy.organization_id == shipment.organization_id)
+    )
+    qty_tol_pct = Decimal(str(policy.quantity_tolerance_pct)) if policy else Decimal("0")
+    weight_tol_pct = Decimal(str(policy.weight_tolerance_pct)) if policy else Decimal("1")
+    delay_threshold_days = int(policy.delay_threshold_days) if policy else 14
 
     # 1. Flag duplicate documents (same SHA-256 checksum)
     by_checksum: dict[str, list[Document]] = defaultdict(list)
@@ -169,21 +177,22 @@ def evaluate_shipment_documents(
             min_q = min(values)
             delta = max_q - min_q
             pct = (delta / max_q * Decimal("100")) if max_q > 0 else Decimal("100")
-            severity = ExceptionSeverity.CRITICAL if (pct >= Decimal("5") or delta >= Decimal("25")) else ExceptionSeverity.HIGH
-            summary_parts = [f"{doc.document_type.replace('_', ' ')}: {val}" for doc, _, val in qty_entries]
-            discrepancies.append(
-                DiscrepancyItem(
-                    exception_type=ExceptionCategory.QUANTITY_MISMATCH,
-                    severity=severity,
-                    title=f"Cross-document quantity discrepancy ({delta} unit difference)",
-                    description=f"Extracted total quantities do not match across documents ({'; '.join(summary_parts)}).",
-                    recommended_next_action="Investigate root cause with supplier/warehouse and obtain corrected invoice or packing list.",
-                    supporting_evidence=[
-                        _field_evidence(doc, field, idx)
-                        for idx, (doc, field, _) in enumerate(qty_entries, start=1)
-                    ],
+            if pct > qty_tol_pct:
+                severity = ExceptionSeverity.CRITICAL if (pct >= Decimal("5") or delta >= Decimal("25")) else ExceptionSeverity.HIGH
+                summary_parts = [f"{doc.document_type.replace('_', ' ')}: {val}" for doc, _, val in qty_entries]
+                discrepancies.append(
+                    DiscrepancyItem(
+                        exception_type=ExceptionCategory.QUANTITY_MISMATCH,
+                        severity=severity,
+                        title=f"Cross-document quantity discrepancy ({delta} unit difference)",
+                        description=f"Extracted total quantities do not match across documents ({'; '.join(summary_parts)}).",
+                        recommended_next_action="Investigate root cause with supplier/warehouse and obtain corrected invoice or packing list.",
+                        supporting_evidence=[
+                            _field_evidence(doc, field, idx)
+                            for idx, (doc, field, _) in enumerate(qty_entries, start=1)
+                        ],
+                    )
                 )
-            )
 
     # 4. Deterministic weight comparison
     if len(weight_entries) >= 2:
@@ -193,7 +202,7 @@ def evaluate_shipment_documents(
             min_w = min(w_values)
             delta_w = max_w - min_w
             pct_w = (delta_w / max_w * Decimal("100")) if max_w > 0 else Decimal("100")
-            if pct_w > Decimal("1"):
+            if pct_w > weight_tol_pct:
                 severity = ExceptionSeverity.HIGH if pct_w >= Decimal("5") else ExceptionSeverity.MEDIUM
                 summary_parts = [f"{doc.document_type.replace('_', ' ')}: {val} kg" for doc, _, val in weight_entries]
                 discrepancies.append(
@@ -255,7 +264,7 @@ def evaluate_shipment_documents(
         min_d = min(d for _, _, d in parsed_dates)
         max_d = max(d for _, _, d in parsed_dates)
         gap_days = (max_d - min_d).days
-        if gap_days > 14:
+        if gap_days > delay_threshold_days:
             discrepancies.append(
                 DiscrepancyItem(
                     exception_type=ExceptionCategory.DOCUMENT_DISCREPANCY,

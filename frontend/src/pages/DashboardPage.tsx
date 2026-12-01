@@ -14,7 +14,7 @@ import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ShipmentStatusBadge, formatDateTime } from '@/components/ui/status-badge';
-import { dashboardApi, shipmentsApi } from '@/lib/api';
+import { dashboardApi, enterpriseApi, shipmentsApi } from '@/lib/api';
 
 export function DashboardPage() {
   const summaryQuery = useQuery({
@@ -33,9 +33,14 @@ export function DashboardPage() {
     queryKey: ['dashboard', 'analytics'],
     queryFn: dashboardApi.analytics,
   });
+  const enterpriseQuery = useQuery({
+    queryKey: ['enterprise', 'analytics'],
+    queryFn: enterpriseApi.analytics,
+  });
 
   const summary = summaryQuery.data;
   const analytics = analyticsQuery.data;
+  const enterprise = enterpriseQuery.data;
 
   const kpis = [
     {
@@ -328,6 +333,47 @@ export function DashboardPage() {
           )}
         </CardContent>
       </Card>
+
+      {enterprise ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Enterprise SLA &amp; Policy Health</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-4 text-xs sm:grid-cols-4">
+            <div className="rounded-lg border border-slate-200 p-3">
+              <p className="text-slate-500">SLA Compliance</p>
+              <p className="mt-1 text-lg font-semibold text-slate-900">
+                {enterprise.sla_compliance_rate}%
+              </p>
+              <p className="text-[11px] text-slate-400">
+                Target ≤ {enterprise.sla_target_hours}h
+              </p>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3">
+              <p className="text-slate-500">Open SLA Breaches</p>
+              <p className="mt-1 text-lg font-semibold text-slate-900">
+                {enterprise.open_sla_breaches}
+              </p>
+              <p className="text-[11px] text-slate-400">Exceeding {enterprise.sla_target_hours}h</p>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3">
+              <p className="text-slate-500">Organization Users</p>
+              <p className="mt-1 text-lg font-semibold text-slate-900">
+                {enterprise.active_users}/{enterprise.total_users}
+              </p>
+              <p className="text-[11px] text-slate-400">Active seats</p>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3">
+              <p className="text-slate-500">Transport Modes</p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">
+                {Object.entries(enterprise.shipments_by_mode)
+                  .map(([m, c]) => `${m}: ${c}`)
+                  .join(' • ') || '—'}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
     </div>
   );
 }

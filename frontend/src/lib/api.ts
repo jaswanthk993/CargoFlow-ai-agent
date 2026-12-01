@@ -19,6 +19,10 @@ import type {
   ExtractedField,
 } from '@/types/document';
 import type {
+  AutomationPolicy,
+  EnterpriseAnalytics,
+} from '@/types/enterprise';
+import type {
   ExceptionItem,
   ExceptionListResponse,
   ValidationReport,
@@ -386,4 +390,36 @@ export const integrationsApi = {
       `/integrations/sync-carrier/${shipmentId}?provider_name=${encodeURIComponent(providerName)}`,
       { method: 'POST' }
     ),
+};
+
+export const enterpriseApi = {
+  getPolicy: () => apiRequest<AutomationPolicy>('/enterprise/policy'),
+  updatePolicy: (payload: {
+    delay_threshold_days: number;
+    quantity_tolerance_pct: number;
+    weight_tolerance_pct: number;
+    sla_target_hours: number;
+    auto_investigate_on_exception: boolean;
+  }) =>
+    apiRequest<AutomationPolicy>('/enterprise/policy', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  listUsers: () => apiRequest<User[]>('/enterprise/users'),
+  createUser: (payload: {
+    name: string;
+    email: string;
+    password: string;
+    role: string;
+  }) =>
+    apiRequest<User>('/enterprise/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateUser: (userId: string, payload: { role?: string; is_active?: boolean }) =>
+    apiRequest<User>(`/enterprise/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  analytics: () => apiRequest<EnterpriseAnalytics>('/enterprise/analytics'),
 };

@@ -1,23 +1,35 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Plus, Webhook } from 'lucide-react';
-import { FormEvent, useState } from 'react';
+import { KeyRound, Plus, Sliders, Users, Webhook } from 'lucide-react';
+import { FormEvent, useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { formatDateTime } from '@/components/ui/status-badge';
 import { useAuth } from '@/context/AuthContext';
-import { authApi, integrationsApi } from '@/lib/api';
+import { authApi, enterpriseApi, integrationsApi } from '@/lib/api';
 
 export function SettingsPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const canManageIntegrations = user?.role === 'admin' || user?.role === 'ops_manager';
+  const isAdmin = user?.role === 'admin';
 
   const [epName, setEpName] = useState('');
   const [epType, setEpType] = useState('webhook');
   const [epProvider, setEpProvider] = useState('');
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
+
+  const [delayDays, setDelayDays] = useState(14);
+  const [qtyTol, setQtyTol] = useState(0);
+  const [weightTol, setWeightTol] = useState(1);
+  const [slaHours, setSlaHours] = useState(48);
+  const [autoInvestigate, setAutoInvestigate] = useState(true);
+
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserRole, setNewUserRole] = useState('coordinator');
 
   const ssoQuery = useQuery({
     queryKey: ['auth', 'sso-config'],
@@ -34,6 +46,66 @@ export function SettingsPage() {
     queryKey: ['integrations', 'webhook-events'],
     queryFn: () => integrationsApi.listWebhookEvents(10),
     enabled: canManageIntegrations,
+  });
+
+  const policyQuery = useQuery({
+    queryKey: ['enterprise', 'policy'],
+    queryFn: enterpriseApi.getPolicy,
+  });
+
+  const usersQuery = useQuery({
+    queryKey: ['enterprise', 'users'],
+    queryFn: enterpriseApi.listUsers,
+    enabled: canManageIntegrations,
+  });
+
+  useEffect(() => {
+    if (policyQuery.data) {
+      setDelayDays(policyQuery.data.delay_threshold_days);
+      setQtyTol(policyQuery.data.quantity_tolerance_pct);
+      setWeightTol(policyQuery.data.weight_tolerance_pct);
+      setSlaHours(policyQuery.data.sla_target_hours);
+      setAutoInvestigate(policyQuery.data.auto_investigate_on_exception);
+    }
+  }, [policyQuery.data]);
+
+  const savePolicyMutation = useMutation({
+    mutationFn: () =>
+      enterpriseApi.updatePolicy({
+        delay_threshold_days: delayDays,
+        quantity_tolerance_pct: qtyTol,
+        weight_tolerance_pct: weightTol,
+        sla_target_hours: slaHours,
+        auto_investigate_on_exception: autoInvestigate,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['enterprise', 'policy'] });
+      void queryClient.invalidateQueries({ queryKey: ['enterprise', 'analytics'] });
+    },
+  });
+
+  const createUserMutation = useMutation({
+    mutationFn: () =>
+      enterpriseApi.createUser({
+        name: newUserName.trim(),
+        email: newUserEmail.trim(),
+        password: newUserPassword,
+        role: newUserRole,
+      }),
+    onSuccess: () => {
+      setNewUserName('');
+      setNewUserEmail('');
+      setNewUserPassword('');
+      void queryClient.invalidateQueries({ queryKey: ['enterprise', 'users'] });
+    },
+  });
+
+  const toggleUserMutation = useMutation({
+    mutationFn: ({ id, active }: { id: string; active: boolean }) =>
+      enterpriseApi.updateUser(id, { is_active: active }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['enterprise', 'users'] });
+    },
   });
 
   const createEndpointMutation = useMutation({
@@ -232,6 +304,167 @@ export function SettingsPage() {
           </Card>
         </div>
       ) : null}
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader className="flex flex-row items-center gap-2">
+            <Sliders className="h-4 w-4 text-slate-500" />
+            <CardTitle>Automation Policy &amp; Validation Thresholds</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4 text-xs">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1">
+                <span className="font-medium text-slate-700">Date Variance Threshold (days)</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={90}
+                  disabled={!isAdmin}
+                  value={delayDays}
+                  onChange={(e) => setDelayDays(Number(e.target.value))}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium text-slate-700">Quantity Tolerance (%)</span>
+                <Input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  max={50}
+                  disabled={!isAdmin}
+                  value={qtyTol}
+                  onChange={(e) => setQtyTol(Number(e.target.value))}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium text-slate-700">Weight Tolerance (%)</span>
+                <Input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  max={50}
+                  disabled={!isAdmin}
+                  value={weightTol}
+                  onChange={(e) => setWeightTol(Number(e.target.value))}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium text-slate-700">Resolution SLA Target (hours)</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={720}
+                  disabled={!isAdmin}
+                  value={slaHours}
+                  onChange={(e) => setSlaHours(Number(e.target.value))}
+                />
+              </label>
+            </div>
+            <label className="flex items-center gap-2 text-slate-700">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={autoInvestigate}
+                onChange={(e) => setAutoInvestigate(e.target.checked)}
+              />
+              <span>Auto-investigate newly detected exceptions</span>
+            </label>
+            <p className="text-[11px] text-slate-400">
+              Human approval gates remain enforced for all resolution plans and external communications.
+            </p>
+            {isAdmin ? (
+              <Button
+                size="sm"
+                onClick={() => savePolicyMutation.mutate()}
+                disabled={savePolicyMutation.isPending}
+              >
+                {savePolicyMutation.isPending ? 'Saving...' : 'Save Policy'}
+              </Button>
+            ) : null}
+          </CardContent>
+        </Card>
+
+        {canManageIntegrations ? (
+          <Card>
+            <CardHeader className="flex flex-row items-center gap-2">
+              <Users className="h-4 w-4 text-slate-500" />
+              <CardTitle>Organization Users</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 text-xs">
+              {isAdmin ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (newUserName && newUserEmail && newUserPassword.length >= 8) {
+                      createUserMutation.mutate();
+                    }
+                  }}
+                  className="grid gap-2 sm:grid-cols-2"
+                >
+                  <Input
+                    placeholder="Full name"
+                    value={newUserName}
+                    onChange={(e) => setNewUserName(e.target.value)}
+                  />
+                  <Input
+                    type="email"
+                    placeholder="Email address"
+                    value={newUserEmail}
+                    onChange={(e) => setNewUserEmail(e.target.value)}
+                  />
+                  <Input
+                    type="password"
+                    placeholder="Temp password (8+ chars)"
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
+                  />
+                  <div className="flex gap-2">
+                    <select
+                      value={newUserRole}
+                      onChange={(e) => setNewUserRole(e.target.value)}
+                      className="h-9 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700"
+                    >
+                      <option value="coordinator">Coordinator</option>
+                      <option value="ops_manager">Ops Manager</option>
+                      <option value="customer">Importer/Exporter</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                    <Button type="submit" size="sm" disabled={createUserMutation.isPending}>
+                      Add
+                    </Button>
+                  </div>
+                </form>
+              ) : null}
+
+              <div className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                {usersQuery.data?.map((u) => (
+                  <div key={u.id} className="flex items-center justify-between gap-2 p-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900">{u.name}</p>
+                      <p className="truncate text-[11px] text-slate-500">
+                        {u.email} • {u.role}
+                      </p>
+                    </div>
+                    {isAdmin && u.id !== user?.id ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => toggleUserMutation.mutate({ id: u.id, active: !u.is_active })}
+                      >
+                        {u.is_active ? 'Deactivate' : 'Activate'}
+                      </Button>
+                    ) : (
+                      <Badge tone={u.is_active ? 'success' : 'neutral'}>
+                        {u.is_active ? 'Active' : 'Inactive'}
+                      </Badge>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        ) : null}
+      </div>
     </div>
   );
 }
