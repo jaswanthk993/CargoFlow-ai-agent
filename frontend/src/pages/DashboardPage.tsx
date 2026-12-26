@@ -177,7 +177,15 @@ export function DashboardPage() {
                   size="sm"
                   variant="primary"
                   disabled={resetDemoMutation.isPending}
-                  onClick={() => resetDemoMutation.mutate()}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        'Reset and seed the isolated CF-DXB-2026-001 demo shipment? Other shipments will not be affected.'
+                      )
+                    ) {
+                      resetDemoMutation.mutate();
+                    }
+                  }}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   {resetDemoMutation.isPending ? 'Resetting Demo...' : 'Reset / Seed Dubai Demo'}
@@ -205,6 +213,13 @@ export function DashboardPage() {
               </Link>
             ) : null}
           </div>
+          {resetDemoMutation.isError || submitCorrectedMutation.isError ? (
+            <p className="w-full text-xs text-rose-600">
+              {(resetDemoMutation.error ?? submitCorrectedMutation.error) instanceof Error
+                ? (resetDemoMutation.error ?? submitCorrectedMutation.error)?.message
+                : 'Demo action failed.'}
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 
