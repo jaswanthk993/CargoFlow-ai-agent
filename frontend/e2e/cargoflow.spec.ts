@@ -8,10 +8,13 @@ import { expect, test } from '@playwright/test';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const backendPython =
+const venvPython =
   process.platform === 'win32'
     ? path.resolve(__dirname, '../../backend/.venv/Scripts/python.exe')
     : path.resolve(__dirname, '../../backend/.venv/bin/python');
+const backendPython =
+  process.env.BACKEND_PYTHON ||
+  (fs.existsSync(venvPython) ? venvPython : process.platform === 'win32' ? 'python' : 'python3');
 
 const e2eTempRoot = path.join(os.tmpdir(), 'cargoflow-playwright-e2e');
 const fixturesDir = path.join(e2eTempRoot, 'fixtures');
