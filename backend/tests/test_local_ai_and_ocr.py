@@ -30,9 +30,18 @@ def _login(client: TestClient) -> dict[str, str]:
 def _render_invoice_png(lines: list[str]) -> bytes:
     img = Image.new("RGB", (900, 420), color=(255, 255, 255))
     draw = ImageDraw.Draw(img)
-    try:
-        font = ImageFont.truetype("arial.ttf", 26)
-    except OSError:
+    font = None
+    for candidate in (
+        "arial.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ):
+        try:
+            font = ImageFont.truetype(candidate, 26)
+            break
+        except OSError:
+            continue
+    if font is None:
         font = ImageFont.load_default()
     y = 30
     for line in lines:
