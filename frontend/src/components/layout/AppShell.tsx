@@ -107,6 +107,11 @@ export function AppShell() {
     if (entityType === 'exception') return `/exceptions/${entityId}`;
     if (entityType === 'approval') return '/approvals';
     if (entityType === 'shipment') return `/shipments/${entityId}`;
+    if (entityType === 'corrective_action') return '/actions';
+    if (entityType === 'document') return '/documents';
+    if (entityType === 'background_job' || entityType === 'workflow' || entityType === 'agent_run') {
+      return '/agents';
+    }
     return '/dashboard';
   }
 
@@ -212,6 +217,7 @@ export function AppShell() {
                 type="button"
                 aria-label="Notifications"
                 aria-expanded={notifOpen}
+                aria-controls="notifications-popover"
                 onClick={() => setNotifOpen((prev) => !prev)}
                 className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
               >
@@ -224,7 +230,10 @@ export function AppShell() {
               </button>
 
               {notifOpen ? (
-                <div className="fixed left-4 right-4 top-16 z-50 rounded-xl border border-slate-200 bg-white shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80">
+                <div
+                  id="notifications-popover"
+                  className="fixed left-4 right-4 top-16 z-50 rounded-xl border border-slate-200 bg-white shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80"
+                >
                   <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
                     <span className="text-xs font-semibold text-slate-800">
                       Notifications ({unreadCount} unread)
@@ -240,9 +249,16 @@ export function AppShell() {
                       </button>
                     ) : null}
                   </div>
+                  {markReadMutation.isError || markAllMutation.isError ? (
+                    <p className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-[11px] text-rose-700">
+                      Failed to update notification status.
+                    </p>
+                  ) : null}
                   <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
                     {notificationsQuery.isLoading ? (
                       <p className="p-4 text-xs text-slate-500">Loading notifications...</p>
+                    ) : notificationsQuery.isError ? (
+                      <p className="p-4 text-xs text-rose-700">Failed to load notifications.</p>
                     ) : !notificationsQuery.data?.length ? (
                       <p className="p-4 text-xs text-slate-500">No notifications yet.</p>
                     ) : (

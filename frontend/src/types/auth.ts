@@ -27,4 +27,8 @@ export interface HealthResponse {
   app_name: string;
   environment: string;
   database_status: string;
+  redis_status?: string;
+  storage_backend?: string;
+  malware_scanner_status?: string;
+  ai_provider?: string;
 }

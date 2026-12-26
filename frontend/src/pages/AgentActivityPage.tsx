@@ -65,6 +65,8 @@ export function AgentActivityPage() {
           <CardContent className="p-0">
             {runsQuery.isLoading ? (
               <p className="p-5 text-sm text-slate-500">Loading agent runs...</p>
+            ) : runsQuery.isError ? (
+              <p className="p-5 text-sm text-rose-700">Failed to load agent execution runs.</p>
             ) : !runsQuery.data?.items.length ? (
               <p className="p-6 text-sm text-slate-500">
                 No agent runs recorded yet. Start a workflow or investigate an exception to observe agent activity.
@@ -153,6 +155,8 @@ export function AgentActivityPage() {
           <CardContent className="p-0">
             {workflowsQuery.isLoading ? (
               <p className="p-5 text-sm text-slate-500">Loading workflows...</p>
+            ) : workflowsQuery.isError ? (
+              <p className="p-5 text-xs text-rose-700">Failed to load workflows.</p>
             ) : !workflowsQuery.data?.items.length ? (
               <p className="p-5 text-xs text-slate-500">No workflows initialized yet.</p>
             ) : (
@@ -209,7 +213,11 @@ export function AgentActivityPage() {
           ) : null}
         </CardHeader>
         <CardContent className="p-0">
-          {!jobsQuery.data?.items.length ? (
+          {jobsQuery.isLoading ? (
+            <p className="p-5 text-xs text-slate-500">Loading background jobs...</p>
+          ) : jobsQuery.isError ? (
+            <p className="p-5 text-xs text-rose-700">Failed to load background jobs.</p>
+          ) : !jobsQuery.data?.items.length ? (
             <p className="p-5 text-xs text-slate-500">
               No asynchronous background jobs enqueued yet (currently running in synchronous local mode or idle).
             </p>

@@ -7,7 +7,7 @@ import {
   Mail,
   ShieldCheck,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,12 @@ import { agentsApi, ApiError, exceptionsApi, resolutionsApi } from '@/lib/api';
 import type { CommunicationDraft } from '@/types/resolution';
 
 const MUTATE_ROLES = new Set(['admin', 'ops_manager', 'coordinator']);
+const SEVERITY_TONE: Record<string, 'danger' | 'warning' | 'info' | 'neutral'> = {
+  critical: 'danger',
+  high: 'warning',
+  medium: 'info',
+  low: 'neutral',
+};
 const WORKFLOW_STEPS = [
   'CREATED',
   'DOCUMENT_PROCESSING',
@@ -143,6 +149,23 @@ export function ExceptionDetailPage() {
     onSuccess: invalidateAll,
   });
 
+  useEffect(() => {
+    setEditingDraftId(null);
+    setDraftSubject('');
+    setDraftBody('');
+    setEvidenceNotes({});
+    investigateMutation.reset();
+    planMutation.reset();
+    draftMutation.reset();
+    editDraftMutation.reset();
+    evidenceMutation.reset();
+    completeActionMutation.reset();
+    executeActionMutation.reset();
+    coordinateMutation.reset();
+    verifyMutation.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exceptionId]);
+
   if (excQuery.isLoading) {
     return <p className="text-sm text-slate-500">Loading exception...</p>;
   }
@@ -186,7 +209,7 @@ export function ExceptionDetailPage() {
           </Link>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-xl font-semibold text-slate-900">{exc.title}</h1>
-            <Badge tone={exc.severity === 'critical' ? 'danger' : 'warning'}>{exc.severity}</Badge>
+            <Badge tone={SEVERITY_TONE[exc.severity] ?? 'neutral'}>{exc.severity}</Badge>
             <Badge tone={exc.status === 'resolved' ? 'success' : 'info'}>
               {exc.status.replace(/_/g, ' ')}
             </Badge>
@@ -383,7 +406,11 @@ export function ExceptionDetailPage() {
             <CardTitle>AI Investigation Report</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 text-xs">
-            {!latestInv ? (
+            {invQuery.isLoading ? (
+              <p className="text-slate-500">Loading investigation...</p>
+            ) : invQuery.isError ? (
+              <p className="text-rose-700">Failed to load investigation report.</p>
+            ) : !latestInv ? (
               <p className="text-slate-500">
                 No investigation run yet. Click &ldquo;Run Investigation Agent&rdquo; to examine shipment evidence.
               </p>
@@ -431,7 +458,11 @@ export function ExceptionDetailPage() {
             <CardTitle>Resolution Plans &amp; Verification Criteria</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 text-xs">
-            {!plansQuery.data?.length ? (
+            {plansQuery.isLoading ? (
+              <p className="text-slate-500">Loading resolution plans...</p>
+            ) : plansQuery.isError ? (
+              <p className="text-rose-700">Failed to load resolution plans.</p>
+            ) : !plansQuery.data?.length ? (
               <p className="text-slate-500">No resolution plan generated yet.</p>
             ) : (
               plansQuery.data.map((plan) => (
@@ -504,7 +535,11 @@ export function ExceptionDetailPage() {
               </div>
             ) : null}
 
-            {!commsQuery.data?.length ? (
+            {commsQuery.isLoading ? (
+              <p className="text-slate-500">Loading communication drafts...</p>
+            ) : commsQuery.isError ? (
+              <p className="text-rose-700">Failed to load communication drafts.</p>
+            ) : !commsQuery.data?.length ? (
               <p className="text-slate-500">No communication drafts generated yet.</p>
             ) : (
               commsQuery.data.map((draft) => (
@@ -600,91 +635,105 @@ export function ExceptionDetailPage() {
           <CardTitle>Corrective Actions ({actionsQuery.data?.length ?? 0})</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3 text-xs">
-          {!actionsQuery.data?.length ? (
+          {actionsQuery.isLoading ? (
+            <p className="text-slate-500">Loading corrective actions...</p>
+          ) : actionsQuery.isError ? (
+            <p className="text-rose-700">Failed to load corrective actions.</p>
+          ) : !actionsQuery.data?.length ? (
             <p className="text-slate-500">
               Corrective actions are created once a Resolution Plan is approved in the Approval Center.
             </p>
           ) : (
-            actionsQuery.data.map((act) => (
-              <div key={act.id} className="space-y-2 rounded-lg border border-slate-200 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900">{act.title}</p>
-                    <p className="text-slate-600">{act.description}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone={act.status === 'completed' ? 'success' : 'warning'}>
-                      {act.status.replace(/_/g, ' ')}
-                    </Badge>
-                    {act.execution_status === 'executed' ? (
-                      <Badge tone="info">
-                        {act.is_simulated ? 'Executed (Simulated)' : 'Executed'}
+            actionsQuery.data.map((act) => {
+              const noteLen = (evidenceNotes[act.id] ?? '').trim().length;
+              const isExecuting =
+                executeActionMutation.isPending && executeActionMutation.variables === act.id;
+              const isCompleting =
+                completeActionMutation.isPending && completeActionMutation.variables === act.id;
+              const isAttaching =
+                evidenceMutation.isPending && evidenceMutation.variables?.actionId === act.id;
+              return (
+                <div key={act.id} className="space-y-2 rounded-lg border border-slate-200 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">{act.title}</p>
+                      <p className="text-slate-600">{act.description}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={act.status === 'completed' ? 'success' : 'warning'}>
+                        {act.status.replace(/_/g, ' ')}
                       </Badge>
-                    ) : null}
-                    {canMutate && act.execution_status !== 'executed' && act.status !== 'completed' ? (
+                      {act.execution_status === 'executed' ? (
+                        <Badge tone="info">
+                          {act.is_simulated ? 'Executed (Simulated)' : 'Executed'}
+                        </Badge>
+                      ) : null}
+                      {canMutate && act.execution_status !== 'executed' && act.status !== 'completed' ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isExecuting}
+                          onClick={() => executeActionMutation.mutate(act.id)}
+                        >
+                          <Bot className="h-3.5 w-3.5" />
+                          {isExecuting ? 'Executing...' : 'Execute Action (Simulated)'}
+                        </Button>
+                      ) : null}
+                      {canMutate && act.status !== 'completed' ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={isCompleting}
+                          onClick={() => completeActionMutation.mutate(act.id)}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {isCompleting ? 'Completing...' : 'Mark Completed'}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Assigned: {act.assigned_agent ?? act.assigned_to} • Priority: {act.priority} • Evidence attached:{' '}
+                    {act.completion_evidence.length}
+                    {act.approval_reference ? ` • Approval Ref: ${act.approval_reference.slice(0, 8)}` : ''}
+                  </p>
+                  {act.output_evidence?.length ? (
+                    <div className="rounded-md bg-slate-50 p-2 text-[11px] text-slate-600">
+                      {act.output_evidence.map((oe, i) => (
+                        <p key={i}>
+                          <strong>{oe.agent_name}</strong> ({oe.is_simulated ? 'Simulated' : 'Live'}): {oe.summary}
+                        </p>
+                      ))}
+                    </div>
+                  ) : null}
+                  {canMutate ? (
+                    <div className="flex gap-2 pt-1">
+                      <Input
+                        className="h-8 text-xs"
+                        placeholder="Attach completion evidence note..."
+                        value={evidenceNotes[act.id] ?? ''}
+                        onChange={(e) =>
+                          setEvidenceNotes((prev) => ({ ...prev, [act.id]: e.target.value }))
+                        }
+                      />
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={executeActionMutation.isPending}
-                        onClick={() => executeActionMutation.mutate(act.id)}
+                        disabled={noteLen < 2 || isAttaching}
+                        onClick={() =>
+                          evidenceMutation.mutate({
+                            actionId: act.id,
+                            note: (evidenceNotes[act.id] ?? '').trim(),
+                          })
+                        }
                       >
-                        <Bot className="h-3.5 w-3.5" />
-                        Execute Action (Simulated)
+                        {isAttaching ? 'Attaching...' : 'Attach Evidence'}
                       </Button>
-                    ) : null}
-                    {canMutate && act.status !== 'completed' ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => completeActionMutation.mutate(act.id)}
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Mark Completed
-                      </Button>
-                    ) : null}
-                  </div>
+                    </div>
+                  ) : null}
                 </div>
-                <p className="text-[11px] text-slate-400">
-                  Assigned: {act.assigned_agent ?? act.assigned_to} • Priority: {act.priority} • Evidence attached:{' '}
-                  {act.completion_evidence.length}
-                  {act.approval_reference ? ` • Approval Ref: ${act.approval_reference.slice(0, 8)}` : ''}
-                </p>
-                {act.output_evidence?.length ? (
-                  <div className="rounded-md bg-slate-50 p-2 text-[11px] text-slate-600">
-                    {act.output_evidence.map((oe, i) => (
-                      <p key={i}>
-                        <strong>{oe.agent_name}</strong> ({oe.is_simulated ? 'Simulated' : 'Live'}): {oe.summary}
-                      </p>
-                    ))}
-                  </div>
-                ) : null}
-                {canMutate ? (
-                  <div className="flex gap-2 pt-1">
-                    <Input
-                      className="h-8 text-xs"
-                      placeholder="Attach completion evidence note..."
-                      value={evidenceNotes[act.id] ?? ''}
-                      onChange={(e) =>
-                        setEvidenceNotes((prev) => ({ ...prev, [act.id]: e.target.value }))
-                      }
-                    />
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!evidenceNotes[act.id]?.trim()}
-                      onClick={() =>
-                        evidenceMutation.mutate({
-                          actionId: act.id,
-                          note: evidenceNotes[act.id] ?? '',
-                        })
-                      }
-                    >
-                      Attach Evidence
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-            ))
+              );
+            })
           )}
         </CardContent>
       </Card>

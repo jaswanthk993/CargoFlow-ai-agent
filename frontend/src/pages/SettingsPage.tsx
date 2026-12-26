@@ -69,6 +69,9 @@ export function SettingsPage() {
     }
   }, [policyQuery.data]);
 
+  const [notice, setNotice] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
   const savePolicyMutation = useMutation({
     mutationFn: () =>
       enterpriseApi.updatePolicy({
@@ -79,6 +82,8 @@ export function SettingsPage() {
         auto_investigate_on_exception: autoInvestigate,
       }),
     onSuccess: () => {
+      setFormError(null);
+      setNotice('Automation policy saved.');
       void queryClient.invalidateQueries({ queryKey: ['enterprise', 'policy'] });
       void queryClient.invalidateQueries({ queryKey: ['enterprise', 'analytics'] });
     },
@@ -93,6 +98,8 @@ export function SettingsPage() {
         role: newUserRole,
       }),
     onSuccess: () => {
+      setFormError(null);
+      setNotice('Organization user created.');
       setNewUserName('');
       setNewUserEmail('');
       setNewUserPassword('');
@@ -104,7 +111,9 @@ export function SettingsPage() {
   const toggleUserMutation = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) =>
       enterpriseApi.updateUser(id, { is_active: active }),
-    onSuccess: () => {
+    onSuccess: (_, vars) => {
+      setFormError(null);
+      setNotice(vars.active ? 'User activated.' : 'User deactivated.');
       void queryClient.invalidateQueries({ queryKey: ['enterprise', 'users'] });
       void queryClient.invalidateQueries({ queryKey: ['enterprise', 'analytics'] });
     },
@@ -118,6 +127,8 @@ export function SettingsPage() {
         provider_name: epProvider.trim(),
       }),
     onSuccess: (created) => {
+      setFormError(null);
+      setNotice('Integration endpoint created. Copy the signing secret below.');
       setCreatedSecret(created.signing_secret);
       setEpName('');
       setEpProvider('');
@@ -128,21 +139,37 @@ export function SettingsPage() {
   const toggleMutation = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) =>
       integrationsApi.toggleEndpoint(id, active),
-    onSuccess: () => {
+    onSuccess: (_, vars) => {
+      setFormError(null);
+      setNotice(vars.active ? 'Integration endpoint enabled.' : 'Integration endpoint disabled.');
       void queryClient.invalidateQueries({ queryKey: ['integrations', 'endpoints'] });
     },
   });
 
-  const [formError, setFormError] = useState<string | null>(null);
-
   function handleCreateEndpoint(e: FormEvent) {
     e.preventDefault();
+    setNotice(null);
     if (!epName.trim() || !epProvider.trim()) {
       setFormError('Endpoint name and provider name are required.');
       return;
     }
     setFormError(null);
     createEndpointMutation.mutate();
+  }
+
+  function handleCreateUser(e: FormEvent) {
+    e.preventDefault();
+    setNotice(null);
+    if (!newUserName.trim() || !newUserEmail.trim()) {
+      setFormError('Full name and email address are required.');
+      return;
+    }
+    if (newUserPassword.length < 8) {
+      setFormError('Temporary password must be at least 8 characters.');
+      return;
+    }
+    setFormError(null);
+    createUserMutation.mutate();
   }
 
   const mutationError =
@@ -160,6 +187,12 @@ export function SettingsPage() {
           Authenticated session profile, enterprise SSO status, and carrier/webhook integrations.
         </p>
       </div>
+
+      {notice && !formError && !mutationError ? (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
+          {notice}
+        </div>
+      ) : null}
 
       {formError || mutationError ? (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">
@@ -257,7 +290,32 @@ export function SettingsPage() {
 
               {createdSecret ? (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                  <p className="font-semibold">Copy Signing Secret (shown once):</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-semibold">Copy Signing Secret (shown once):</p>
+                    <div className="flex gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          if (navigator.clipboard) {
+                            void navigator.clipboard.writeText(createdSecret);
+                            setNotice('Signing secret copied to clipboard.');
+                          }
+                        }}
+                      >
+                        Copy
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setCreatedSecret(null)}
+                      >
+                        Dismiss
+                      </Button>
+                    </div>
+                  </div>
                   <code className="mt-1 block break-all font-mono">{createdSecret}</code>
                 </div>
               ) : null}
@@ -265,6 +323,8 @@ export function SettingsPage() {
               <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
                 {endpointsQuery.isLoading ? (
                   <p className="p-4 text-xs text-slate-500">Loading endpoints...</p>
+                ) : endpointsQuery.isError ? (
+                  <p className="p-4 text-xs text-rose-700">Failed to load integration endpoints.</p>
                 ) : !endpointsQuery.data?.length ? (
                   <p className="p-4 text-xs text-slate-500">No integration endpoints configured yet.</p>
                 ) : (
@@ -282,7 +342,15 @@ export function SettingsPage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => toggleMutation.mutate({ id: ep.id, active: !ep.is_active })}
+                        disabled={toggleMutation.isPending && toggleMutation.variables?.id === ep.id}
+                        onClick={() => {
+                          if (
+                            !ep.is_active ||
+                            window.confirm(`Disable integration endpoint "${ep.name}"? Inbound webhooks will be rejected.`)
+                          ) {
+                            toggleMutation.mutate({ id: ep.id, active: !ep.is_active });
+                          }
+                        }}
                       >
                         {ep.is_active ? 'Disable' : 'Enable'}
                       </Button>
@@ -300,6 +368,8 @@ export function SettingsPage() {
             <CardContent className="p-0">
               {eventsQuery.isLoading ? (
                 <p className="p-5 text-xs text-slate-500">Loading webhook events...</p>
+              ) : eventsQuery.isError ? (
+                <p className="p-5 text-xs text-rose-700">Failed to load webhook events.</p>
               ) : !eventsQuery.data?.length ? (
                 <p className="p-5 text-xs text-slate-500">No inbound webhook events received yet.</p>
               ) : (
@@ -416,15 +486,7 @@ export function SettingsPage() {
             </CardHeader>
             <CardContent className="space-y-4 text-xs">
               {isAdmin ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (newUserName && newUserEmail && newUserPassword.length >= 8) {
-                      createUserMutation.mutate();
-                    }
-                  }}
-                  className="grid gap-2 sm:grid-cols-2"
-                >
+                <form onSubmit={handleCreateUser} className="grid gap-2 sm:grid-cols-2">
                   <Input
                     placeholder="Full name"
                     value={newUserName}
@@ -444,6 +506,7 @@ export function SettingsPage() {
                   />
                   <div className="flex gap-2">
                     <select
+                      aria-label="New user role"
                       value={newUserRole}
                       onChange={(e) => setNewUserRole(e.target.value)}
                       className="h-9 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700"
@@ -461,29 +524,45 @@ export function SettingsPage() {
               ) : null}
 
               <div className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
-                {usersQuery.data?.map((u) => (
-                  <div key={u.id} className="flex items-center justify-between gap-2 p-3">
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold text-slate-900">{u.name}</p>
-                      <p className="truncate text-[11px] text-slate-500">
-                        {u.email} • {u.role}
-                      </p>
+                {usersQuery.isLoading ? (
+                  <p className="p-3 text-slate-500">Loading users...</p>
+                ) : usersQuery.isError ? (
+                  <p className="p-3 text-rose-700">Failed to load organization users.</p>
+                ) : !usersQuery.data?.length ? (
+                  <p className="p-3 text-slate-500">No users found.</p>
+                ) : (
+                  usersQuery.data.map((u) => (
+                    <div key={u.id} className="flex items-center justify-between gap-2 p-3">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-900">{u.name}</p>
+                        <p className="truncate text-[11px] text-slate-500">
+                          {u.email} • {u.role}
+                        </p>
+                      </div>
+                      {isAdmin && u.id !== user?.id ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={toggleUserMutation.isPending && toggleUserMutation.variables?.id === u.id}
+                          onClick={() => {
+                            if (
+                              !u.is_active ||
+                              window.confirm(`Deactivate user "${u.name}" (${u.email})? They will no longer be able to sign in.`)
+                            ) {
+                              toggleUserMutation.mutate({ id: u.id, active: !u.is_active });
+                            }
+                          }}
+                        >
+                          {u.is_active ? 'Deactivate' : 'Activate'}
+                        </Button>
+                      ) : (
+                        <Badge tone={u.is_active ? 'success' : 'neutral'}>
+                          {u.is_active ? 'Active' : 'Inactive'}
+                        </Badge>
+                      )}
                     </div>
-                    {isAdmin && u.id !== user?.id ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => toggleUserMutation.mutate({ id: u.id, active: !u.is_active })}
-                      >
-                        {u.is_active ? 'Deactivate' : 'Activate'}
-                      </Button>
-                    ) : (
-                      <Badge tone={u.is_active ? 'success' : 'neutral'}>
-                        {u.is_active ? 'Active' : 'Inactive'}
-                      </Badge>
-                    )}
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </CardContent>
           </Card>
