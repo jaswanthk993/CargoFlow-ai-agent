@@ -5,9 +5,14 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatDateTime } from '@/components/ui/status-badge';
+import { useAuth } from '@/context/AuthContext';
 import { agentsApi, jobsApi } from '@/lib/api';
 
+const RETRY_ROLES = new Set(['admin', 'ops_manager', 'coordinator']);
+
 export function AgentActivityPage() {
+  const { user } = useAuth();
+  const canRetry = RETRY_ROLES.has(user?.role ?? '');
   const queryClient = useQueryClient();
   const runsQuery = useQuery({
     queryKey: ['agent-runs'],
@@ -42,6 +47,14 @@ export function AgentActivityPage() {
           Controlled agent executions, authorized tool calls, evidence references, and stateful workflow transitions.
         </p>
       </div>
+
+      {retryMutation.isError ? (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">
+          {retryMutation.error instanceof Error
+            ? retryMutation.error.message
+            : 'Failed to retry background job.'}
+        </div>
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -226,11 +239,11 @@ export function AgentActivityPage() {
                       <p className="text-rose-600">{job.error_message}</p>
                     ) : null}
                   </div>
-                  {(job.status === 'failed' || job.status === 'dead_letter') ? (
+                  {canRetry && (job.status === 'failed' || job.status === 'dead_letter') ? (
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={retryMutation.isPending}
+                      disabled={retryMutation.isPending && retryMutation.variables === job.id}
                       onClick={() => retryMutation.mutate(job.id)}
                     >
                       <RefreshCw className="h-3.5 w-3.5" />

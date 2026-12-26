@@ -109,12 +109,27 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     let code = 'api_error';
     try {
       const payload = (await response.json()) as {
-        error?: { message?: string; code?: string };
+        error?: {
+          message?: string;
+          code?: string;
+          details?: Array<{ loc?: Array<string | number>; msg?: string }>;
+        };
         detail?: string;
       };
       if (payload.error?.message) {
         message = payload.error.message;
         code = payload.error.code ?? code;
+        if (Array.isArray(payload.error.details) && payload.error.details.length > 0) {
+          const detailText = payload.error.details
+            .map((d) => {
+              const field = d.loc ? d.loc.filter((p) => p !== 'body').join('.') : '';
+              return field ? `${field}: ${d.msg ?? 'invalid'}` : d.msg ?? 'invalid';
+            })
+            .join('; ');
+          if (detailText) {
+            message = `${message} (${detailText})`;
+          }
+        }
       } else if (payload.detail) {
         message = payload.detail;
       }
@@ -124,6 +139,9 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     throw new ApiError(message, response.status, code);
   }
 
+  if (response.status === 204) {
+    return undefined as T;
+  }
   return (await response.json()) as T;
 }
 
@@ -222,7 +240,23 @@ export const documentsApi = {
         setStoredToken(null);
         window.dispatchEvent(new CustomEvent('cargoflow:unauthorized'));
       }
-      throw new ApiError(`Download failed with status ${response.status}`, response.status, 'download_error');
+      let message = `Download failed with status ${response.status}`;
+      let code = 'download_error';
+      try {
+        const payload = (await response.json()) as {
+          error?: { message?: string; code?: string };
+          detail?: string;
+        };
+        if (payload.error?.message) {
+          message = payload.error.message;
+          code = payload.error.code ?? code;
+        } else if (payload.detail) {
+          message = payload.detail;
+        }
+      } catch {
+        // keep fallback message when body is non-JSON
+      }
+      throw new ApiError(message, response.status, code);
     }
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
@@ -338,10 +372,13 @@ export const resolutionsApi = {
     apiRequest<CorrectiveAction>(`/actions/${actionId}/execute`, { method: 'POST' }),
   verifyException: (exceptionId: string) =>
     apiRequest<VerificationResult>(`/exceptions/${exceptionId}/verify`, { method: 'POST' }),
-  listAuditEvents: (params: { event_type?: string; entity_type?: string; limit?: number } = {}) => {
+  listAuditEvents: (
+    params: { event_type?: string; entity_type?: string; actor_type?: string; limit?: number } = {}
+  ) => {
     const query = new URLSearchParams();
     if (params.event_type) query.set('event_type', params.event_type);
     if (params.entity_type) query.set('entity_type', params.entity_type);
+    if (params.actor_type) query.set('actor_type', params.actor_type);
     if (params.limit) query.set('limit', String(params.limit));
     const qs = query.toString();
     return apiRequest<AuditEventItem[]>(`/audit-events${qs ? `?${qs}` : ''}`);

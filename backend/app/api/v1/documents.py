@@ -158,7 +158,13 @@ def download_document(
             code="quarantined_document",
         )
     raw = get_storage_backend().read_bytes(doc.storage_key)
-    safe_name = doc.original_filename.replace('"', "")
+    safe_name = (
+        "".join(ch for ch in doc.original_filename if ord(ch) >= 32 and ch != "\x7f")
+        .replace('"', "")
+        .replace("\\", "_")
+        .strip()
+        or "document"
+    )
     return Response(
         content=raw,
         media_type=doc.mime_type,

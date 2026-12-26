@@ -48,7 +48,7 @@ class ToolRegistry:
         call_log: list[dict[str, Any]],
         **kwargs: Any,
     ) -> dict[str, Any]:
-        if ctx.allowed_tools and tool_name not in ctx.allowed_tools:
+        if tool_name not in ctx.allowed_tools:
             raise AuthorizationError(f"Agent is not authorized to call tool '{tool_name}'.")
         tool = self._tools.get(tool_name)
         if tool is None:

@@ -10,11 +10,13 @@ import {
   History,
   LayoutDashboard,
   LogOut,
+  Menu,
   Package,
   Settings,
   ShieldCheck,
+  X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -45,6 +47,26 @@ export function AppShell() {
   const { user, logout } = useAuth();
   const queryClient = useQueryClient();
   const [notifOpen, setNotifOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const notifRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNotifOpen(false);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onMouseDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [notifOpen]);
 
   const healthQuery = useQuery({
     queryKey: ['health'],
@@ -90,15 +112,36 @@ export function AppShell() {
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-950 text-slate-100">
-        <div className="flex items-center gap-2.5 border-b border-slate-800 px-5 py-4">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500 text-white">
-            <ShieldCheck className="h-4 w-4" />
+      {mobileNavOpen ? (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/50 md:hidden"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      ) : null}
+      <aside
+        className={cn(
+          'fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-950 text-slate-100 transition-transform md:static md:translate-x-0',
+          mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
+        )}
+      >
+        <div className="flex items-center justify-between gap-2.5 border-b border-slate-800 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500 text-white">
+              <ShieldCheck className="h-4 w-4" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold tracking-tight text-white">CargoFlow AI</p>
+              <p className="text-[11px] text-slate-400">Exception Resolution</p>
+            </div>
           </div>
-          <div>
-            <p className="text-sm font-semibold tracking-tight text-white">CargoFlow AI</p>
-            <p className="text-[11px] text-slate-400">Exception Resolution</p>
-          </div>
+          <button
+            type="button"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileNavOpen(false)}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white md:hidden"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Main navigation">
@@ -106,6 +149,7 @@ export function AppShell() {
             <NavLink
               key={to}
               to={to}
+              onClick={() => setMobileNavOpen(false)}
               className={({ isActive }) =>
                 cn(
                   'flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
@@ -146,19 +190,28 @@ export function AppShell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 items-center justify-between border-b border-slate-200 bg-white px-6">
-          <div className="flex items-center gap-3 text-xs text-slate-500">
-            <span className="font-medium text-slate-700">
+        <header className="flex h-14 items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 md:px-6">
+          <div className="flex min-w-0 items-center gap-3 text-xs text-slate-500">
+            <button
+              type="button"
+              aria-label="Open navigation menu"
+              onClick={() => setMobileNavOpen(true)}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 md:hidden"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <span className="truncate font-medium text-slate-700">
               {user?.organization?.name ?? 'CargoFlow Workspace'}
             </span>
-            <span>•</span>
-            <span>Evidence-Driven Operations</span>
+            <span className="hidden sm:inline">•</span>
+            <span className="hidden sm:inline">Evidence-Driven Operations</span>
           </div>
           <div className="flex items-center gap-4">
-            <div className="relative">
+            <div className="relative" ref={notifRef}>
               <button
                 type="button"
                 aria-label="Notifications"
+                aria-expanded={notifOpen}
                 onClick={() => setNotifOpen((prev) => !prev)}
                 className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
               >
@@ -171,7 +224,7 @@ export function AppShell() {
               </button>
 
               {notifOpen ? (
-                <div className="absolute right-0 z-50 mt-2 w-80 rounded-xl border border-slate-200 bg-white shadow-lg">
+                <div className="fixed left-4 right-4 top-16 z-50 rounded-xl border border-slate-200 bg-white shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80">
                   <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
                     <span className="text-xs font-semibold text-slate-800">
                       Notifications ({unreadCount} unread)

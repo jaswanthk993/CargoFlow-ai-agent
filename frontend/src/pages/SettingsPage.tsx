@@ -97,6 +97,7 @@ export function SettingsPage() {
       setNewUserEmail('');
       setNewUserPassword('');
       void queryClient.invalidateQueries({ queryKey: ['enterprise', 'users'] });
+      void queryClient.invalidateQueries({ queryKey: ['enterprise', 'analytics'] });
     },
   });
 
@@ -105,6 +106,7 @@ export function SettingsPage() {
       enterpriseApi.updateUser(id, { is_active: active }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['enterprise', 'users'] });
+      void queryClient.invalidateQueries({ queryKey: ['enterprise', 'analytics'] });
     },
   });
 
@@ -131,11 +133,24 @@ export function SettingsPage() {
     },
   });
 
+  const [formError, setFormError] = useState<string | null>(null);
+
   function handleCreateEndpoint(e: FormEvent) {
     e.preventDefault();
-    if (!epName.trim() || !epProvider.trim()) return;
+    if (!epName.trim() || !epProvider.trim()) {
+      setFormError('Endpoint name and provider name are required.');
+      return;
+    }
+    setFormError(null);
     createEndpointMutation.mutate();
   }
+
+  const mutationError =
+    savePolicyMutation.error ??
+    createUserMutation.error ??
+    toggleUserMutation.error ??
+    createEndpointMutation.error ??
+    toggleMutation.error;
 
   return (
     <div className="space-y-6">
@@ -145,6 +160,15 @@ export function SettingsPage() {
           Authenticated session profile, enterprise SSO status, and carrier/webhook integrations.
         </p>
       </div>
+
+      {formError || mutationError ? (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">
+          {formError ??
+            (mutationError instanceof Error
+              ? mutationError.message
+              : 'Settings update failed.')}
+        </div>
+      ) : null}
 
       <Card>
         <CardHeader>

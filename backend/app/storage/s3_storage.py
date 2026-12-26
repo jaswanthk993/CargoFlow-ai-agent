@@ -51,7 +51,6 @@ class S3StorageBackend(BaseStorage):
                 Bucket=self._bucket_name,
                 Key=obj_key,
                 Body=content,
-                ACL="private",
             )
         except ClientError as exc:
             raise AppError("Object storage upload failed", status_code=502, code="storage_error") from exc

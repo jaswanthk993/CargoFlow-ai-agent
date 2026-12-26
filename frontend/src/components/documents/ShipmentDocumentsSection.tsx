@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, FileText, RefreshCw, Upload } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -16,6 +16,7 @@ export function ShipmentDocumentsSection({ shipmentId }: { shipmentId: string })
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const canReview = REVIEW_ROLES.has(user?.role ?? '');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [declaredType, setDeclaredType] = useState('');
@@ -24,6 +25,12 @@ export function ShipmentDocumentsSection({ shipmentId }: { shipmentId: string })
   const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedDocId(null);
+    setEditingFieldId(null);
+    setActionError(null);
+  }, [shipmentId]);
 
   const docsQuery = useQuery({
     queryKey: ['shipments', shipmentId, 'documents'],
@@ -44,6 +51,9 @@ export function ShipmentDocumentsSection({ shipmentId }: { shipmentId: string })
       void queryClient.invalidateQueries({ queryKey: ['documents'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setSelectedFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
       setDeclaredType('');
       setUploadError(null);
       setSelectedDocId(created.id);
@@ -115,6 +125,7 @@ export function ShipmentDocumentsSection({ shipmentId }: { shipmentId: string })
               Upload Document (PDF, DOCX, XLSX, PNG, JPEG, CSV)
             </label>
             <input
+              ref={fileInputRef}
               type="file"
               accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg,.csv"
               onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}

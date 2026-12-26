@@ -9,13 +9,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const e2eTempRoot = path.join(os.tmpdir(), 'cargoflow-playwright-e2e');
 fs.mkdirSync(e2eTempRoot, { recursive: true });
 const e2eDbFile = path.join(e2eTempRoot, 'e2e.db');
-if (fs.existsSync(e2eDbFile)) {
-  try {
-    fs.rmSync(e2eDbFile, { force: true });
-  } catch {
-    // ignore if locked
-  }
-}
 const e2eDbPath = e2eDbFile.replace(/\\/g, '/');
 const e2eStorageDir = path.join(e2eTempRoot, 'storage');
 
@@ -44,13 +37,14 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `"${backendPython}" -m uvicorn app.main:app --host 127.0.0.1 --port 18000`,
+      command: `node -e "const fs=require('fs'); const p=process.env.E2E_DB_FILE; for (const s of ['','-wal','-shm']) fs.rmSync(p+s,{force:true});" && "${backendPython}" -m uvicorn app.main:app --host 127.0.0.1 --port 18000`,
       cwd: path.resolve(__dirname, '../backend'),
       url: 'http://127.0.0.1:18000/api/v1/health',
       reuseExistingServer: false,
       timeout: 60_000,
       env: {
         APP_ENV: 'development',
+        E2E_DB_FILE: e2eDbFile,
         DATABASE_URL: `sqlite:///${e2eDbPath}`,
         LOCAL_STORAGE_PATH: e2eStorageDir,
         AI_PROVIDER: 'local',

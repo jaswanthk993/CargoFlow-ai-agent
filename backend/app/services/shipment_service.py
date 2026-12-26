@@ -113,14 +113,20 @@ def list_shipments(
     if transport_mode:
         filters.append(Shipment.transport_mode == transport_mode)
     if search and search.strip():
-        pattern = f"%{search.strip()}%"
+        escaped = (
+            search.strip()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        pattern = f"%{escaped}%"
         filters.append(
             or_(
-                Shipment.shipment_reference.ilike(pattern),
-                Shipment.customer_reference.ilike(pattern),
-                Shipment.origin.ilike(pattern),
-                Shipment.destination.ilike(pattern),
-                Shipment.carrier_name.ilike(pattern),
+                Shipment.shipment_reference.ilike(pattern, escape="\\"),
+                Shipment.customer_reference.ilike(pattern, escape="\\"),
+                Shipment.origin.ilike(pattern, escape="\\"),
+                Shipment.destination.ilike(pattern, escape="\\"),
+                Shipment.carrier_name.ilike(pattern, escape="\\"),
             )
         )
 

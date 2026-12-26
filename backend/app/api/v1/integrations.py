@@ -89,7 +89,15 @@ async def receive_webhook(
     db: Session = Depends(get_db),
 ) -> WebhookEventResponse:
     """Receive HMAC-SHA256 signed carrier/TMS/ERP webhook events."""
-    raw_body = await request.body()
+    max_bytes = 2 * 1024 * 1024
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise AppError("Webhook payload exceeds maximum allowed size (2 MB).", status_code=413, code="payload_too_large")
+        chunks.append(chunk)
+    raw_body = b"".join(chunks)
     try:
         parsed_json = json.loads(raw_body.decode("utf-8"))
         payload = WebhookInboundPayload.model_validate(parsed_json)
@@ -110,7 +118,9 @@ async def receive_webhook(
 def sync_carrier(
     shipment_id: uuid.UUID,
     provider_name: str = Query(default="maersk_edi_adapter", min_length=2, max_length=64),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_roles(UserRole.ADMIN, UserRole.OPS_MANAGER, UserRole.COORDINATOR)
+    ),
     db: Session = Depends(get_db),
 ) -> CarrierSyncResponse:
     """Sync latest carrier tracking milestone for a shipment."""

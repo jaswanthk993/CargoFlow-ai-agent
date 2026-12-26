@@ -15,13 +15,12 @@ export function AuditLogsPage() {
     queryFn: () =>
       resolutionsApi.listAuditEvents({
         entity_type: entityType || undefined,
+        actor_type: actorType || undefined,
         limit: 150,
       }),
   });
 
-  const filtered = (auditQuery.data ?? []).filter(
-    (ev) => !actorType || ev.actor_type === actorType
-  );
+  const filtered = auditQuery.data ?? [];
 
   return (
     <div className="space-y-6">
@@ -43,6 +42,7 @@ export function AuditLogsPage() {
             <option value="user">User</option>
             <option value="agent">AI Agent</option>
             <option value="system">System</option>
+            <option value="integration">Integration</option>
           </select>
           <select
             aria-label="Filter by entity type"
@@ -58,6 +58,12 @@ export function AuditLogsPage() {
             <option value="approval">Approval</option>
             <option value="corrective_action">Corrective Action</option>
             <option value="communication_draft">Communication Draft</option>
+            <option value="background_job">Background Job</option>
+            <option value="webhook_event">Webhook Event</option>
+            <option value="integration_endpoint">Integration Endpoint</option>
+            <option value="automation_policy">Automation Policy</option>
+            <option value="user">User</option>
+            <option value="organization">Organization</option>
           </select>
         </div>
       </div>
@@ -66,6 +72,12 @@ export function AuditLogsPage() {
         <CardContent className="p-0">
           {auditQuery.isLoading ? (
             <p className="p-6 text-sm text-slate-500">Loading audit events...</p>
+          ) : auditQuery.isError ? (
+            <p className="p-6 text-sm text-rose-600">
+              {auditQuery.error instanceof Error
+                ? auditQuery.error.message
+                : 'Failed to load audit events.'}
+            </p>
           ) : !filtered.length ? (
             <p className="p-8 text-center text-sm text-slate-500">No audit events matched.</p>
           ) : (

@@ -348,8 +348,8 @@ def update_communication_draft(
     )
     if draft is None:
         raise NotFoundError("Communication draft not found")
-    if draft.status == "sent_simulated":
-        raise ConflictError("Already approved/dispatched communications cannot be edited.")
+    if draft.status in {"approved", "rejected", "sent", "sent_simulated"}:
+        raise ConflictError("Already approved/rejected/dispatched communications cannot be edited.")
 
     for field, val in payload.model_dump(exclude_unset=True).items():
         if val is not None:
@@ -378,23 +378,50 @@ def dispatch_approved_communication(
     draft_id: uuid.UUID,
     current_user: User,
 ) -> CommunicationDraft:
-    """Re-send or dispatch an already human-approved communication draft via email_service."""
-    draft = db.scalar(
+    """Atomically dispatch an already human-approved communication draft via email_service."""
+    now = utc_now()
+    existing_before = db.scalar(
         select(CommunicationDraft).where(
             CommunicationDraft.id == draft_id,
             CommunicationDraft.organization_id == current_user.organization_id,
         )
     )
-    if draft is None:
+    if existing_before is None:
         raise NotFoundError("Communication draft not found")
-    if draft.status not in {"approved", "sent_simulated", "sent"}:
+    if existing_before.status == "dispatching":
+        raise ConflictError("Communication is currently being dispatched.")
+    if existing_before.status not in {"approved", "sent_simulated", "sent"}:
         raise ConflictError("Human approval is required before dispatching external communications.")
 
-    delivery = send_email_message(
-        recipient=draft.recipient,
-        subject=draft.subject,
-        body=draft.body,
+    prior_status = existing_before.status
+    claim = db.execute(
+        update(CommunicationDraft)
+        .where(
+            CommunicationDraft.id == draft_id,
+            CommunicationDraft.organization_id == current_user.organization_id,
+            CommunicationDraft.status == prior_status,
+        )
+        .values(status="dispatching", updated_at=now)
+        .execution_options(synchronize_session=False)
     )
+    if claim.rowcount == 0:
+        raise ConflictError("Communication dispatch state changed concurrently; retry.")
+    db.commit()
+    db.refresh(existing_before)
+    draft = existing_before
+
+    try:
+        delivery = send_email_message(
+            recipient=draft.recipient,
+            subject=draft.subject,
+            body=draft.body,
+        )
+    except Exception:
+        draft.status = prior_status
+        draft.updated_at = utc_now()
+        db.commit()
+        raise
+
     draft.status = "sent" if delivery.mode == "smtp" else "sent_simulated"
     draft.sent_at = utc_now()
     draft.updated_at = utc_now()
@@ -512,6 +539,7 @@ def decide_approval(
                 exc.status = ExceptionStatus.INVESTIGATING.value
                 _safe_transition(wf, WorkflowState.INVESTIGATION, "Resolution plan rejected")
 
+    draft_to_dispatch_id: uuid.UUID | None = None
     if approval.communication_draft_id:
         draft = db.scalar(
             select(CommunicationDraft).where(
@@ -521,13 +549,9 @@ def decide_approval(
         )
         if draft is not None:
             if approve:
-                delivery = send_email_message(
-                    recipient=draft.recipient,
-                    subject=draft.subject,
-                    body=draft.body,
-                )
-                draft.status = "sent" if delivery.mode == "smtp" else "sent_simulated"
-                draft.sent_at = utc_now()
+                draft.status = "dispatching"
+                draft.updated_at = utc_now()
+                draft_to_dispatch_id = draft.id
             else:
                 draft.status = "rejected"
 
@@ -556,6 +580,31 @@ def decide_approval(
         entity_id=str(approval.exception_id),
     )
     db.commit()
+
+    if draft_to_dispatch_id is not None:
+        draft = db.scalar(
+            select(CommunicationDraft).where(
+                CommunicationDraft.id == draft_to_dispatch_id,
+                CommunicationDraft.organization_id == current_user.organization_id,
+            )
+        )
+        if draft is not None:
+            try:
+                delivery = send_email_message(
+                    recipient=draft.recipient,
+                    subject=draft.subject,
+                    body=draft.body,
+                )
+            except Exception:
+                draft.status = "approved"
+                draft.updated_at = utc_now()
+                db.commit()
+                raise
+            draft.status = "sent" if delivery.mode == "smtp" else "sent_simulated"
+            draft.sent_at = utc_now()
+            draft.updated_at = utc_now()
+            db.commit()
+
     db.refresh(approval)
     return approval
 
@@ -671,7 +720,7 @@ def execute_corrective_action(
     if action is None:
         raise NotFoundError("Corrective action not found")
 
-    if action.execution_status == "executed":
+    if action.execution_status in {"executed", "executing"}:
         raise ConflictError("Corrective action has already been executed (duplicate execution blocked).")
 
     # Enforce human approval gate before execution
@@ -685,6 +734,30 @@ def execute_corrective_action(
     )
     if plan is None or plan.approval_status != "approved" or action.approval_reference is None:
         raise ConflictError("Human approval is required before executing this corrective action.")
+    approval_row = db.scalar(
+        select(Approval).where(
+            Approval.id == action.approval_reference,
+            Approval.organization_id == current_user.organization_id,
+            Approval.status == "approved",
+        )
+    )
+    if approval_row is None:
+        raise ConflictError("Valid approved human approval record is required before execution.")
+
+    claim = db.execute(
+        update(CorrectiveAction)
+        .where(
+            CorrectiveAction.id == action_id,
+            CorrectiveAction.organization_id == current_user.organization_id,
+            CorrectiveAction.execution_status.in_(["not_executed", "failed"]),
+        )
+        .values(execution_status="executing", updated_at=utc_now())
+        .execution_options(synchronize_session=False)
+    )
+    if claim.rowcount != 1:
+        raise ConflictError("Corrective action has already been executed or is currently executing.")
+    db.commit()
+    db.refresh(action)
 
     exc = get_exception_for_org(
         db, exception_id=action.exception_id, organization_id=current_user.organization_id

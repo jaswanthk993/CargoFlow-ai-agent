@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.config import get_settings
 from app.core.database import utc_now
 from app.core.exceptions import AppError, NotFoundError
+from app.core.logging import get_logger
 from app.models.document import Document, ExtractedField
 from app.models.user import User
 from app.schemas.document import (
@@ -235,11 +236,16 @@ def process_document(
         if not parsed.text and parsed.image_attachment is None:
             raise ValueError("Document contained no extractable text or image content.")
 
+        safe_text = (
+            parsed.text[:15000]
+            .replace("</UNTRUSTED_DOCUMENT_CONTENT>", "[/UNTRUSTED_DOCUMENT_CONTENT]")
+            .replace("<UNTRUSTED_DOCUMENT_CONTENT>", "[UNTRUSTED_DOCUMENT_CONTENT]")
+        )
         prompt = (
             f"Filename: {document.original_filename}\n"
             f"Current Declared Type: {document.document_type}\n"
             "<UNTRUSTED_DOCUMENT_CONTENT>\n"
-            f"{parsed.text[:15000]}\n"
+            f"{safe_text}\n"
             "</UNTRUSTED_DOCUMENT_CONTENT>"
         )
         attachments = [parsed.image_attachment] if parsed.image_attachment else None
@@ -391,7 +397,14 @@ def review_extracted_field(
     if payload.extracted_value is not None:
         field.extracted_value = payload.extracted_value.strip()
         if payload.normalized_value is None:
-            field.normalized_value = field.extracted_value
+            raw_val = field.extracted_value
+            if field.field_name in {"total_quantity", "gross_weight", "net_weight", "total_amount"}:
+                import re
+
+                m = re.search(r"[-+]?\d[\d,]*(?:\.\d+)?", raw_val)
+                field.normalized_value = m.group(0).replace(",", "") if m else raw_val
+            else:
+                field.normalized_value = raw_val
     if payload.normalized_value is not None:
         field.normalized_value = payload.normalized_value.strip()
     field.review_status = payload.review_status.value
@@ -432,7 +445,6 @@ def delete_document(
     filename = document.original_filename
     org_id = document.organization_id
 
-    storage_backend.delete(storage_key)
     db.delete(document)
     record_audit_event(
         db,
@@ -445,3 +457,11 @@ def delete_document(
         event_payload={"filename": filename, "storage_backend": type(storage_backend).__name__},
     )
     db.commit()
+    try:
+        storage_backend.delete(storage_key)
+    except Exception:
+        # DB record is already committed as deleted; log warning so ops can clean orphaned blob
+        get_logger(__name__).warning(
+            "Failed to delete document blob after DB removal",
+            extra={"extra_fields": {"document_id": doc_id}},
+        )

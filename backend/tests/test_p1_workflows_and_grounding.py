@@ -37,7 +37,8 @@ def test_workflow_idempotency_full_state_progression_and_download(
     get_settings.cache_clear()
 
     headers = _login(client, "ops.manager@cargoflow.demo")
-    ship_id = client.get("/api/v1/shipments", headers=headers).json()["items"][0]["id"]
+    shipments = client.get("/api/v1/shipments", headers=headers).json()["items"]
+    ship_id = next(s["id"] for s in shipments if s["shipment_reference"] == "CF-DEMO-2026-1001")
 
     inv_pdf = _pdf([
         "COMMERCIAL INVOICE",

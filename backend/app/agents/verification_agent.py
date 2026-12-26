@@ -28,6 +28,10 @@ class EvaluateResolutionCriteriaTool(BaseTool):
         exc = exception_service.get_exception_for_org(
             ctx.db, exception_id=exception_id, organization_id=ctx.organization_id
         )
+        if exc.shipment_id != ship.id:
+            from app.core.exceptions import ConflictError
+
+            raise ConflictError("Exception does not belong to the specified shipment.")
 
         criteria_evaluated: list[str] = []
         criteria_passed: list[str] = []
@@ -36,25 +40,35 @@ class EvaluateResolutionCriteriaTool(BaseTool):
         evidence_references: list[str] = []
         incomplete_count = 0
 
-        # Criterion 1: Resolution plan approved
+        # Criterion 1: Resolution plan exists and is approved
         criteria_evaluated.append("resolution_plan_approved")
         plans = ctx.db.scalars(
             select(ResolutionPlan)
-            .where(ResolutionPlan.exception_id == exc.id)
+            .where(
+                ResolutionPlan.exception_id == exc.id,
+                ResolutionPlan.organization_id == ctx.organization_id,
+            )
             .order_by(ResolutionPlan.plan_version.desc())
         ).all()
-        if plans and plans[0].approval_status != "approved":
+        if not plans:
+            criteria_failed.append("resolution_plan_approved")
+            remaining_discrepancies.append("An approved resolution plan is required before closure")
+        elif plans[0].approval_status != "approved":
             criteria_failed.append("resolution_plan_approved")
             remaining_discrepancies.append(f"Resolution plan v{plans[0].plan_version} awaits approval")
         else:
             criteria_passed.append("resolution_plan_approved")
 
-        # Criterion 2: Corrective actions exist and are completed
+        # Criterion 2: Corrective actions exist, at least one completed, none incomplete
         criteria_evaluated.append("corrective_actions_completed")
         actions = ctx.db.scalars(
-            select(CorrectiveAction).where(CorrectiveAction.exception_id == exc.id)
+            select(CorrectiveAction).where(
+                CorrectiveAction.exception_id == exc.id,
+                CorrectiveAction.organization_id == ctx.organization_id,
+            )
         ).all()
         incomplete = [a for a in actions if a.status not in {"completed", "cancelled"}]
+        completed_actions = [a for a in actions if a.status == "completed"]
         incomplete_count = len(incomplete)
         if not actions:
             criteria_failed.append("corrective_actions_completed")
@@ -64,13 +78,18 @@ class EvaluateResolutionCriteriaTool(BaseTool):
             remaining_discrepancies.extend(
                 [f"Incomplete action: {a.title} ({a.status})" for a in incomplete]
             )
+        elif not completed_actions:
+            criteria_failed.append("corrective_actions_completed")
+            remaining_discrepancies.append(
+                "At least one corrective action must be completed (cancelling all actions does not resolve an exception)"
+            )
         else:
             criteria_passed.append("corrective_actions_completed")
 
         # Criterion 3: Supporting evidence exists and belongs to the same shipment/org
         criteria_evaluated.append("completion_evidence_verified")
         actions_with_evidence = [
-            a for a in actions if a.status == "completed" and len(a.completion_evidence or []) > 0
+            a for a in completed_actions if len(a.completion_evidence or []) > 0
         ]
         invalid_doc_refs: list[str] = []
         for act in actions_with_evidence:
@@ -117,14 +136,20 @@ class EvaluateResolutionCriteriaTool(BaseTool):
         if exc.exception_type in doc_categories:
             criteria_evaluated.append("cross_document_revalidation_clean")
             _, discrepancies = validation_service.evaluate_shipment_documents(ctx.db, shipment=ship)
-            matching_remaining = [
+            mismatch_types = {
+                "quantity_mismatch",
+                "weight_mismatch",
+                "shipment_reference_mismatch",
+            }
+            blocking_remaining = [
                 d.description
                 for d in discrepancies
                 if d.exception_type.value == exc.exception_type
+                or d.exception_type.value in mismatch_types
             ]
-            if matching_remaining:
+            if blocking_remaining:
                 criteria_failed.append("cross_document_revalidation_clean")
-                remaining_discrepancies.extend(matching_remaining)
+                remaining_discrepancies.extend(blocking_remaining)
             else:
                 criteria_passed.append("cross_document_revalidation_clean")
 

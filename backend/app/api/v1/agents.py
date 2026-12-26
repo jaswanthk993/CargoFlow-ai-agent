@@ -59,6 +59,11 @@ def resume_workflow(
     wf = get_workflow_for_org(
         db, workflow_id=workflow_id, organization_id=current_user.organization_id
     )
+    if wf.current_state in {WorkflowState.RESOLVED.value, WorkflowState.CANCELLED.value}:
+        from app.core.exceptions import ConflictError
+
+        raise ConflictError(f"Workflow is in terminal state '{wf.current_state}' and cannot be re-run.")
+
     orchestrator = AgentOrchestrator()
     _, val_out = orchestrator.execute_agent(
         db,

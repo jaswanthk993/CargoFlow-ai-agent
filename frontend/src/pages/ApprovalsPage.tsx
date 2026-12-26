@@ -37,6 +37,9 @@ export function ApprovalsPage() {
       void queryClient.invalidateQueries({ queryKey: ['exceptions'] });
       void queryClient.invalidateQueries({ queryKey: ['actions'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      void queryClient.invalidateQueries({ queryKey: ['workflows'] });
+      void queryClient.invalidateQueries({ queryKey: ['agent-runs'] });
     },
     onError: (err) => {
       setErrorMsg(err instanceof ApiError ? err.message : 'Approval action failed.');

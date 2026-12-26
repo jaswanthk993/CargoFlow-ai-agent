@@ -18,7 +18,7 @@ class OrganizationResponse(BaseModel):
 
 
 class OrganizationUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=2, max_length=255)
+    name: str | None = Field(default=None, min_length=2, max_length=200)
     organization_type: str | None = Field(default=None, min_length=2, max_length=64)
 
 

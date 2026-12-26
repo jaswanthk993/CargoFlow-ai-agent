@@ -83,6 +83,7 @@ export function ExceptionDetailPage() {
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     void queryClient.invalidateQueries({ queryKey: ['agent-runs'] });
     void queryClient.invalidateQueries({ queryKey: ['workflows'] });
+    void queryClient.invalidateQueries({ queryKey: ['notifications'] });
   };
 
   const investigateMutation = useMutation({
@@ -246,7 +247,16 @@ export function ExceptionDetailPage() {
               <span className="font-semibold uppercase tracking-wide text-slate-500">
                 Agentic Workflow Lifecycle
               </span>
-              <Badge tone={activeWorkflow.current_state === 'RESOLVED' ? 'success' : activeWorkflow.current_state === 'VERIFICATION_FAILED' ? 'danger' : 'info'}>
+              <Badge
+                tone={
+                  activeWorkflow.current_state === 'RESOLVED'
+                    ? 'success'
+                    : activeWorkflow.current_state === 'FAILED' ||
+                        activeWorkflow.current_state === 'CANCELLED'
+                      ? 'danger'
+                      : 'info'
+                }
+              >
                 {activeWorkflow.current_state}
               </Badge>
             </div>
@@ -503,7 +513,15 @@ export function ExceptionDetailPage() {
                     <span className="font-semibold text-slate-800">
                       {draft.channel.replace(/_/g, ' ')} &rarr; {draft.recipient}
                     </span>
-                    <Badge tone={draft.status === 'sent_simulated' ? 'success' : 'warning'}>
+                    <Badge
+                      tone={
+                        draft.status === 'sent' || draft.status === 'sent_simulated'
+                          ? 'success'
+                          : draft.status === 'rejected'
+                            ? 'danger'
+                            : 'warning'
+                      }
+                    >
                       {draft.status.replace(/_/g, ' ')}
                     </Badge>
                   </div>
@@ -523,6 +541,7 @@ export function ExceptionDetailPage() {
                         <Button
                           size="sm"
                           variant="secondary"
+                          disabled={editDraftMutation.isPending}
                           onClick={() =>
                             editDraftMutation.mutate({
                               id: draft.id,
@@ -549,7 +568,10 @@ export function ExceptionDetailPage() {
                         {draft.body}
                       </pre>
                       <div className="flex items-center gap-3">
-                        {canMutate && draft.status !== 'sent_simulated' ? (
+                        {canMutate &&
+                        !['approved', 'rejected', 'sent', 'sent_simulated', 'dispatching'].includes(
+                          draft.status
+                        ) ? (
                           <button
                             type="button"
                             onClick={() => startEditDraft(draft)}

@@ -158,6 +158,10 @@ class GetExceptionHistoryTool(BaseTool):
             target_exc = exception_service.get_exception_for_org(
                 ctx.db, exception_id=uuid.UUID(str(exc_id)), organization_id=ctx.organization_id
             )
+            if target_exc.shipment_id != shipment_id:
+                from app.core.exceptions import ConflictError
+
+                raise ConflictError("Exception does not belong to the specified shipment.")
             target = {
                 "id": str(target_exc.id),
                 "exception_type": target_exc.exception_type,

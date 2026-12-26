@@ -24,12 +24,28 @@ class StructuredFormatter(logging.Formatter):
         "api_key",
         "secret",
         "secret_key",
+        "signing_secret",
+        "smtp_password",
+        "oidc_client_secret",
+        "s3_secret_access_key",
         "gemini_api_key",
         "authorization",
+        "cookie",
         "prompt",
         "raw_text",
         "document_content",
     }
+
+    @classmethod
+    def _redact(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                k: "[REDACTED]" if str(k).lower() in cls.REDACTED_KEYS else cls._redact(v)
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [cls._redact(item) for item in value]
+        return value
 
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {
@@ -54,7 +70,7 @@ class StructuredFormatter(logging.Formatter):
                 if key.lower() in self.REDACTED_KEYS:
                     payload[key] = "[REDACTED]"
                 else:
-                    payload[key] = value
+                    payload[key] = self._redact(value)
         if record.exc_info:
             payload["exception_type"] = record.exc_info[0].__name__ if record.exc_info[0] else None
         return json.dumps(payload, default=str)

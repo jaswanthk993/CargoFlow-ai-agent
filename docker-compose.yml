@@ -56,6 +56,7 @@ services:
       CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
       CLAMAV_PORT: ${CLAMAV_PORT:-3310}
       DEMO_MODE: ${DEMO_MODE:-false}
+      WORKER_EXECUTION_MODE: ${WORKER_EXECUTION_MODE:-async}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
     volumes:
       - storage_data:/app/storage_data

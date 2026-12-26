@@ -66,10 +66,24 @@ def _verify_magic_signature(ext: str, content: bytes) -> None:
             )
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as zf:
-                total_uncompressed = sum(info.file_size for info in zf.infolist())
+                infos = zf.infolist()
+                if len(infos) > 1000:
+                    raise AppError(
+                        "Archive contains too many entries.",
+                        status_code=400,
+                        code="archive_too_large",
+                    )
+                total_uncompressed = sum(info.file_size for info in infos)
+                total_compressed = sum(max(info.compress_size, 0) for info in infos)
                 if total_uncompressed > 100 * 1024 * 1024:
                     raise AppError(
                         "Archive expands beyond safe decompression limits.",
+                        status_code=400,
+                        code="archive_too_large",
+                    )
+                if total_compressed > 0 and (total_uncompressed / total_compressed) > 100:
+                    raise AppError(
+                        "Archive compression ratio exceeds safe limits.",
                         status_code=400,
                         code="archive_too_large",
                     )
@@ -110,7 +124,7 @@ def _verify_magic_signature(ext: str, content: bytes) -> None:
         return
 
     if ext == ".csv":
-        if b"\x00" in content[:4096]:
+        if b"\x00" in content:
             raise AppError(
                 "Invalid CSV content: binary null bytes detected.",
                 status_code=400,
@@ -120,8 +134,8 @@ def _verify_magic_signature(ext: str, content: bytes) -> None:
 
 def validate_upload(filename: str, mime_type: str | None, content: bytes) -> tuple[str, str]:
     """Validate sanitized filename, extension, MIME pairing, size limit, and magic-byte signature."""
-    raw_name = (filename or "upload").replace("\x00", "")
-    clean_name = Path(raw_name).name
+    raw_name = "".join(ch for ch in (filename or "upload") if ord(ch) >= 32 and ch != "\x7f")
+    clean_name = Path(raw_name).name.replace('"', "").strip()
     if not clean_name or clean_name in {".", ".."}:
         clean_name = "upload"
     ext = Path(clean_name).suffix.lower()

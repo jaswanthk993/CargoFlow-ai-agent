@@ -24,6 +24,8 @@ export function CorrectiveActionsPage() {
     mutationFn: (id: string) => resolutionsApi.updateAction(id, { status: 'completed' }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['actions'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['exceptions'] });
     },
   });
 
@@ -36,10 +38,24 @@ export function CorrectiveActionsPage() {
         </p>
       </div>
 
+      {completeMutation.isError ? (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">
+          {completeMutation.error instanceof Error
+            ? completeMutation.error.message
+            : 'Failed to complete corrective action.'}
+        </div>
+      ) : null}
+
       <Card>
         <CardContent className="p-0">
           {actionsQuery.isLoading ? (
             <p className="p-6 text-sm text-slate-500">Loading actions...</p>
+          ) : actionsQuery.isError ? (
+            <div className="p-6 text-sm text-rose-600">
+              {actionsQuery.error instanceof Error
+                ? actionsQuery.error.message
+                : 'Failed to load corrective actions.'}
+            </div>
           ) : !actionsQuery.data?.length ? (
             <div className="p-8 text-center text-sm text-slate-500">
               No corrective actions created yet. Approve a resolution plan to assign corrective tasks.
@@ -61,8 +77,8 @@ export function CorrectiveActionsPage() {
                     </div>
                     <p className="text-xs text-slate-600">{act.description}</p>
                     <p className="text-[11px] text-slate-400">
-                      Assigned: {act.assigned_to} • Due: {formatDateTime(act.due_date)} • Evidence:{' '}
-                      {act.completion_evidence.length}
+                      Assigned: {act.assigned_agent ?? act.assigned_to} • Due:{' '}
+                      {formatDateTime(act.due_date)} • Evidence: {act.completion_evidence.length}
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
@@ -76,6 +92,7 @@ export function CorrectiveActionsPage() {
                       <Button
                         size="sm"
                         variant="secondary"
+                        disabled={completeMutation.isPending && completeMutation.variables === act.id}
                         onClick={() => completeMutation.mutate(act.id)}
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />

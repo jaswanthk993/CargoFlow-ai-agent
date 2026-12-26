@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, authApi, getStoredToken, setStoredToken } from '@/lib/api';
 import type { User } from '@/types/auth';
 
@@ -20,6 +21,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
@@ -38,28 +40,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) {
           setStoredToken(null);
+          queryClient.clear();
         }
         setUser(null);
       })
       .finally(() => {
         setIsLoading(false);
       });
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     const onUnauthorized = () => {
       setStoredToken(null);
+      queryClient.clear();
       setUser(null);
     };
     window.addEventListener('cargoflow:unauthorized', onUnauthorized);
     return () => window.removeEventListener('cargoflow:unauthorized', onUnauthorized);
-  }, []);
+  }, [queryClient]);
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await authApi.login(email, password);
+    queryClient.clear();
     setStoredToken(res.access_token);
     setUser(res.user);
-  }, []);
+  }, [queryClient]);
 
   const logout = useCallback(async () => {
     try {
@@ -70,9 +75,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Clear local session even if server token already expired
     } finally {
       setStoredToken(null);
+      queryClient.clear();
       setUser(null);
     }
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo(
     () => ({ user, isLoading, login, logout }),

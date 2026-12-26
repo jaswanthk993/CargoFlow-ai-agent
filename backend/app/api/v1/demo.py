@@ -13,12 +13,20 @@ from app.core.demo_hackathon import (
     reset_dubai_demo_scenario,
     submit_dubai_corrected_evidence,
 )
+from app.core.exceptions import AuthorizationError
 from app.core.security import UserRole, get_current_user, require_roles
 from app.models.exception import ShipmentException
 from app.models.shipment import Shipment
 from app.models.user import User
 
 router = APIRouter(prefix="/demo", tags=["demo"])
+
+
+def _ensure_demo_mutation_allowed() -> None:
+    """Prevent destructive demo seeding or resets in production."""
+    settings = get_settings()
+    if settings.app_env == "production":
+        raise AuthorizationError("Demo endpoints are disabled in production environments.")
 
 
 @router.get("/status")
@@ -55,6 +63,7 @@ def demo_status(
         "ai_provider": settings.ai_provider,
         "is_deterministic_mode": settings.ai_provider in {"local", "mock"},
         "gemini_configured": bool(settings.gemini_api_key.strip()),
+        "demo_mutations_enabled": settings.app_env != "production",
     }
 
 
@@ -66,6 +75,7 @@ def reset_demo(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Reset and seed the isolated CF-DXB-2026-001 Dubai logistics demo without affecting real data."""
+    _ensure_demo_mutation_allowed()
     return reset_dubai_demo_scenario(db, current_user=current_user)
 
 
@@ -77,4 +87,5 @@ def submit_corrected_evidence(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Upload the corrected 450-unit Commercial Invoice + supplier confirmation for CF-DXB-2026-001."""
+    _ensure_demo_mutation_allowed()
     return submit_dubai_corrected_evidence(db, current_user=current_user)
