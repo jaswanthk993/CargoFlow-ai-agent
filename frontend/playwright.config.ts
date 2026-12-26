@@ -12,10 +12,13 @@ const e2eDbFile = path.join(e2eTempRoot, 'e2e.db');
 const e2eDbPath = e2eDbFile.replace(/\\/g, '/');
 const e2eStorageDir = path.join(e2eTempRoot, 'storage');
 
-const backendPython =
+const venvPython =
   process.platform === 'win32'
     ? path.resolve(__dirname, '../backend/.venv/Scripts/python.exe')
     : path.resolve(__dirname, '../backend/.venv/bin/python');
+const backendPython =
+  process.env.BACKEND_PYTHON ||
+  (fs.existsSync(venvPython) ? venvPython : process.platform === 'win32' ? 'python' : 'python3');
 
 export default defineConfig({
   testDir: './e2e',
