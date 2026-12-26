@@ -151,11 +151,19 @@ def download_document(
         document_id=document_id,
         organization_id=current_user.organization_id,
     )
+    from app.core.config import get_settings
+
     if doc.scan_status == "quarantined":
         raise AppError(
             "Quarantined documents cannot be downloaded.",
             status_code=422,
             code="quarantined_document",
+        )
+    if get_settings().malware_scan_enabled and doc.scan_status != "clean":
+        raise AppError(
+            "Document cannot be downloaded until malware scanning completes cleanly.",
+            status_code=422,
+            code="document_not_scanned",
         )
     raw = get_storage_backend().read_bytes(doc.storage_key)
     safe_name = (

@@ -4,7 +4,21 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from urllib.parse import urlparse
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def _validate_http_base_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("base_url must be a valid http:// or https:// URL")
+    return cleaned
 
 
 class IntegrationEndpointCreate(BaseModel):
@@ -14,12 +28,22 @@ class IntegrationEndpointCreate(BaseModel):
     base_url: str | None = Field(default=None, max_length=500)
     config: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: str | None) -> str | None:
+        return _validate_http_base_url(value)
+
 
 class IntegrationEndpointUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     base_url: str | None = Field(default=None, max_length=500)
     is_active: bool | None = None
     config: dict[str, Any] | None = None
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: str | None) -> str | None:
+        return _validate_http_base_url(value)
 
 
 class IntegrationEndpointResponse(BaseModel):

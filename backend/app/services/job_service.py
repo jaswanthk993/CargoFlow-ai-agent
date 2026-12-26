@@ -170,11 +170,27 @@ def retry_job(
     if job.status not in {"failed", "dead_letter"}:
         raise ConflictError(f"Job in status '{job.status}' cannot be retried.")
 
-    job.status = "queued"
-    job.error_message = None
-    job.next_run_at = utc_now()
-    if job.attempts >= job.max_retries:
-        job.attempts = 0
+    now = utc_now()
+    claim = db.execute(
+        update(BackgroundJob)
+        .where(
+            BackgroundJob.id == job_id,
+            BackgroundJob.organization_id == current_user.organization_id,
+            BackgroundJob.status.in_(["failed", "dead_letter"]),
+        )
+        .values(
+            status="queued",
+            error_message=None,
+            next_run_at=now,
+            attempts=0 if job.attempts >= job.max_retries else job.attempts,
+            updated_at=now,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if claim.rowcount != 1:
+        raise ConflictError(f"Job in status '{job.status}' cannot be retried.")
+    db.flush()
+    db.refresh(job)
 
     record_audit_event(
         db,

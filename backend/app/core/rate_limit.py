@@ -190,8 +190,10 @@ class ConfiguredRateLimiter(RateLimiterBackend):
 
     def clear(self) -> None:
         self._memory.clear()
-        if self._redis_limiter is not None:
-            self._redis_limiter.clear()
+        with self._redis_lock:
+            limiter = self._redis_limiter
+        if limiter is not None:
+            limiter.clear()
 
 
 login_rate_limiter = ConfiguredRateLimiter()

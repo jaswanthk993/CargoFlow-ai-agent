@@ -9,7 +9,7 @@ import time
 from typing import Any, Generic, TypeVar
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError
@@ -94,27 +94,37 @@ class OllamaProvider(AIProvider):
             "options": {"temperature": 0.1},
         }
 
+        settings = get_settings()
+        max_retries = max(1, settings.ai_max_retries)
+        eff_timeout = timeout_seconds or settings.ai_request_timeout_seconds
+        started = time.perf_counter()
         last_error: Exception | None = None
-        for attempt in range(3):
+        for attempt in range(max_retries):
             try:
                 if self._http_client is not None:
                     resp = self._http_client.post(
                         f"{self._base_url}/api/chat",
                         json=payload,
-                        timeout=timeout_seconds,
+                        timeout=eff_timeout,
                     )
                 else:
-                    with httpx.Client(timeout=timeout_seconds) as client:
+                    with httpx.Client(timeout=eff_timeout) as client:
                         resp = client.post(f"{self._base_url}/api/chat", json=payload)
                 resp.raise_for_status()
                 body = resp.json()
-                raw_content = body.get("message", {}).get("content", "{}")
+                raw_content = (body.get("message") or {}).get("content", "{}") if isinstance(body, dict) else "{}"
                 parsed = schema.model_validate(_extract_json_object(raw_content))
                 tokens = {
                     "prompt_tokens": int(body.get("prompt_eval_count") or 0),
                     "candidates_tokens": int(body.get("eval_count") or 0),
                     "total_tokens": int((body.get("prompt_eval_count") or 0) + (body.get("eval_count") or 0)),
                 }
+                latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
+                metrics.record_ai_call(
+                    provider="ollama",
+                    latency_ms=latency_ms,
+                    token_usage=tokens,
+                )
                 logger.info(
                     "Ollama local generation succeeded",
                     extra={"extra_fields": {"task": task_name, "model": self._model_name, "tokens": tokens}},
@@ -124,16 +134,33 @@ class OllamaProvider(AIProvider):
                     model_name=f"ollama/{self._model_name}",
                     prompt_version=prompt_version,
                     token_usage=tokens,
+                    latency_ms=latency_ms,
                 )
             except Exception as exc:
                 last_error = exc
-                logger.warning(
-                    "Ollama call failed; retrying",
-                    extra={"extra_fields": {"task": task_name, "attempt": attempt + 1, "error": str(exc)}},
+                is_non_retryable = isinstance(exc, (json.JSONDecodeError, ValueError, KeyError, TypeError)) or (
+                    isinstance(exc, httpx.HTTPStatusError) and 400 <= exc.response.status_code < 500
                 )
-                if attempt < 2:
+                logger.warning(
+                    "Ollama call failed",
+                    extra={
+                        "extra_fields": {
+                            "task": task_name,
+                            "attempt": attempt + 1,
+                            "error_type": type(exc).__name__,
+                        }
+                    },
+                )
+                if is_non_retryable:
+                    break
+                if attempt < max_retries - 1:
                     time.sleep(0.4 * (2**attempt))
 
+        metrics.record_ai_call(
+            provider="ollama",
+            latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
+            error=True,
+        )
         raise RuntimeError(
             f"Local Ollama generation failed ({self._base_url}, model={self._model_name}): {last_error}"
         ) from last_error
@@ -193,18 +220,22 @@ class LocalOpenAIProvider(AIProvider):
         }
         headers = {"Authorization": f"Bearer {self._api_key}"}
 
+        settings = get_settings()
+        max_retries = max(1, settings.ai_max_retries)
+        eff_timeout = timeout_seconds or settings.ai_request_timeout_seconds
+        started = time.perf_counter()
         last_error: Exception | None = None
-        for attempt in range(3):
+        for attempt in range(max_retries):
             try:
                 if self._http_client is not None:
                     resp = self._http_client.post(
                         f"{self._base_url}/chat/completions",
                         json=payload,
                         headers=headers,
-                        timeout=timeout_seconds,
+                        timeout=eff_timeout,
                     )
                 else:
-                    with httpx.Client(timeout=timeout_seconds) as client:
+                    with httpx.Client(timeout=eff_timeout) as client:
                         resp = client.post(
                             f"{self._base_url}/chat/completions",
                             json=payload,
@@ -212,7 +243,12 @@ class LocalOpenAIProvider(AIProvider):
                         )
                 resp.raise_for_status()
                 body = resp.json()
-                raw_content = body["choices"][0]["message"]["content"]
+                choices = body.get("choices") if isinstance(body, dict) else None
+                if not isinstance(choices, list) or not choices:
+                    raise ValueError("OpenAI-compatible response missing choices")
+                raw_content = ((choices[0] or {}).get("message") or {}).get("content", "")
+                if not isinstance(raw_content, str) or not raw_content.strip():
+                    raise ValueError("OpenAI-compatible response missing message content")
                 parsed = schema.model_validate(_extract_json_object(raw_content))
                 usage = body.get("usage") or {}
                 tokens = {
@@ -220,21 +256,44 @@ class LocalOpenAIProvider(AIProvider):
                     "candidates_tokens": int(usage.get("completion_tokens") or 0),
                     "total_tokens": int(usage.get("total_tokens") or 0),
                 }
+                latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
+                metrics.record_ai_call(
+                    provider="local_openai",
+                    latency_ms=latency_ms,
+                    token_usage=tokens,
+                )
                 return AIResponse(
                     data=parsed,
                     model_name=f"local-openai/{self._model_name}",
                     prompt_version=prompt_version,
                     token_usage=tokens,
+                    latency_ms=latency_ms,
                 )
             except Exception as exc:
                 last_error = exc
-                logger.warning(
-                    "Local OpenAI-compatible call failed; retrying",
-                    extra={"extra_fields": {"task": task_name, "attempt": attempt + 1, "error": str(exc)}},
+                is_non_retryable = isinstance(exc, (json.JSONDecodeError, ValueError, KeyError, TypeError)) or (
+                    isinstance(exc, httpx.HTTPStatusError) and 400 <= exc.response.status_code < 500
                 )
-                if attempt < 2:
+                logger.warning(
+                    "Local OpenAI-compatible call failed",
+                    extra={
+                        "extra_fields": {
+                            "task": task_name,
+                            "attempt": attempt + 1,
+                            "error_type": type(exc).__name__,
+                        }
+                    },
+                )
+                if is_non_retryable:
+                    break
+                if attempt < max_retries - 1:
                     time.sleep(0.4 * (2**attempt))
 
+        metrics.record_ai_call(
+            provider="local_openai",
+            latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
+            error=True,
+        )
         raise RuntimeError(
             f"Local OpenAI-compatible generation failed ({self._base_url}): {last_error}"
         ) from last_error
@@ -346,7 +405,9 @@ class GeminiProvider(AIProvider):
                     marker in err_lower for marker in ("429", "resourceexhausted", "rate limit", "quota")
                 )
                 saw_rate_limit = saw_rate_limit or is_rate_limit
-                is_schema_error = isinstance(exc, (json.JSONDecodeError, ValueError)) and "schema" in err_lower
+                is_schema_error = isinstance(exc, (json.JSONDecodeError, ValidationError)) or (
+                    isinstance(exc, ValueError) and ("schema" in err_lower or "json" in err_lower)
+                )
                 logger.warning(
                     "Gemini call failed",
                     extra={
@@ -360,7 +421,9 @@ class GeminiProvider(AIProvider):
                         }
                     },
                 )
-                if attempt < self._max_retries - 1 and not is_schema_error:
+                if is_schema_error:
+                    break
+                if attempt < self._max_retries - 1:
                     backoff = (1.0 if is_rate_limit else 0.5) * (2**attempt)
                     time.sleep(min(backoff, 8.0))
 
@@ -492,9 +555,13 @@ MockAIProvider = LocalDeterministicProvider
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
     cleaned = raw_text.strip()
-    if cleaned.startswith("```"):
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE | re.DOTALL).strip()
-    return json.loads(cleaned)
+    fence_match = re.search(r"```(?:json)?\s*(.*?)\s*```", cleaned, flags=re.IGNORECASE | re.DOTALL)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+    parsed = json.loads(cleaned)
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected JSON object root.")
+    return parsed
 
 
 def _infer_page_for_offset(text: str, offset: int) -> int:
