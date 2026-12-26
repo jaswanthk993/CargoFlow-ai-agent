@@ -23,13 +23,14 @@ const shipmentRef = `CF-E2E-${Date.now()}`;
 async function loginViaForm(
   page: import('@playwright/test').Page,
   email: string,
-  password = 'DemoPassword123!'
+  password = 'DemoPassword123!',
+  expectedUrl: RegExp = /\/dashboard/
 ) {
   await page.goto('/login');
   await page.locator('#email').fill(email);
   await page.locator('#password').fill(password);
   await page.getByRole('button', { name: 'Sign In' }).click();
-  await expect(page).toHaveURL(/\/dashboard/);
+  await expect(page).toHaveURL(expectedUrl);
 }
 
 test.describe.serial('CargoFlow AI — Complete 10-Scenario End-to-End Suite', () => {
@@ -106,8 +107,8 @@ make_pdf("invoice_corrected_950.pdf", [
     await page.goto('/shipments');
     await expect(page).toHaveURL(/\/login/);
 
-    // Re-login then sign out cleanly
-    await loginViaForm(page, 'coordinator@cargoflow.demo');
+    // Re-login restores the original /shipments destination, then sign out cleanly
+    await loginViaForm(page, 'coordinator@cargoflow.demo', 'DemoPassword123!', /\/shipments/);
     await page.getByRole('button', { name: 'Sign out' }).click();
     await expect(page).toHaveURL(/\/login/);
   });

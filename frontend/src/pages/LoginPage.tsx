@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,8 +8,9 @@ import { Input } from '@/components/ui/input';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError } from '@/lib/api';
 
-const ENABLE_DEMO_LOGIN =
-  import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_LOGIN !== 'false';
+const ENABLE_DEMO_LOGIN = import.meta.env.DEV
+  ? import.meta.env.VITE_ENABLE_DEMO_LOGIN !== 'false'
+  : import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true';
 const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD || (ENABLE_DEMO_LOGIN ? 'DemoPassword123!' : '');
 
 const DEMO_ACCOUNTS = [
@@ -19,9 +20,20 @@ const DEMO_ACCOUNTS = [
   { label: 'Admin', email: 'admin@cargoflow.demo' },
 ];
 
+function getSafeRedirectPath(raw: unknown): string {
+  if (typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') && raw !== '/login') {
+    return raw;
+  }
+  return '/dashboard';
+}
+
 export function LoginPage() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const redirectTarget = getSafeRedirectPath(
+    (location.state as { from?: unknown } | null)?.from
+  );
 
   const [email, setEmail] = useState(ENABLE_DEMO_LOGIN ? 'ops.manager@cargoflow.demo' : '');
   const [password, setPassword] = useState('');
@@ -29,7 +41,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   if (user) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={redirectTarget} replace />;
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -37,8 +49,8 @@ export function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await login(email, password);
-      navigate('/dashboard', { replace: true });
+      await login(email.trim(), password);
+      navigate(redirectTarget, { replace: true });
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);
@@ -79,7 +91,10 @@ export function LoginPage() {
                   required
                   autoComplete="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (error) setError(null);
+                  }}
                   placeholder="name@company.com"
                 />
               </div>
@@ -92,9 +107,13 @@ export function LoginPage() {
                   id="password"
                   type="password"
                   required
+                  minLength={6}
                   autoComplete="current-password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (error) setError(null);
+                  }}
                 />
               </div>
 
@@ -128,6 +147,7 @@ export function LoginPage() {
                       onClick={() => {
                         setEmail(acct.email);
                         setPassword(DEMO_PASSWORD);
+                        setError(null);
                       }}
                       className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left text-xs text-slate-700 transition-colors hover:bg-slate-100"
                     >

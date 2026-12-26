@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from '@/components/layout/AppShell';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { ApiError } from '@/lib/api';
@@ -68,7 +68,8 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
 }
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, sessionError, retrySessionCheck, logout } = useAuth();
+  const location = useLocation();
 
   if (isLoading) {
     return (
@@ -78,8 +79,33 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
     );
   }
 
+  if (sessionError) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50 px-4 text-center">
+        <h1 className="text-lg font-semibold text-slate-900">Unable to verify session</h1>
+        <p className="max-w-md text-sm text-slate-600">{sessionError}</p>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={retrySessionCheck}
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+          >
+            Retry
+          </button>
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Sign in again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!user) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
 
   return <>{children}</>;

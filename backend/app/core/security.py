@@ -9,6 +9,7 @@ from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
+from pwdlib.exceptions import UnknownHashError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -19,6 +20,7 @@ from app.models.user import RevokedToken, User
 
 password_hasher = PasswordHash((Argon2Hasher(),))
 bearer_scheme = HTTPBearer(auto_error=False)
+DUMMY_PASSWORD_HASH = password_hasher.hash("__cargoflow_dummy_constant_time__")
 
 
 class UserRole(str, Enum):
@@ -37,7 +39,43 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, password_hash: str) -> bool:
     """Verify a plaintext password against a stored Argon2 hash."""
-    return password_hasher.verify(password, password_hash)
+    if not password_hash:
+        return False
+    try:
+        return password_hasher.verify(password, password_hash)
+    except (UnknownHashError, ValueError, TypeError):
+        return False
+
+
+def create_oidc_state_token(expires_minutes: int = 10) -> str:
+    """Create a short-lived signed OIDC CSRF state token."""
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    payload = {
+        "purpose": "oidc_state",
+        "jti": str(uuid.uuid4()),
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=expires_minutes)).timestamp()),
+    }
+    return jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm)
+
+
+def verify_oidc_state_token(state: str | None) -> None:
+    """Validate a signed OIDC CSRF state token."""
+    if not state or not state.strip():
+        raise AuthenticationError("Missing OIDC state parameter")
+    settings = get_settings()
+    try:
+        payload = jwt.decode(
+            state.strip(),
+            settings.secret_key,
+            algorithms=[settings.jwt_algorithm],
+            options={"require": ["exp", "jti", "purpose"]},
+        )
+    except jwt.PyJWTError as exc:
+        raise AuthenticationError("Invalid or expired OIDC state parameter") from exc
+    if payload.get("purpose") != "oidc_state":
+        raise AuthenticationError("Invalid OIDC state parameter")
 
 
 def create_access_token(
@@ -79,6 +117,8 @@ def decode_access_token(token: str) -> dict:
         raise AuthenticationError("Session token has expired") from exc
     except jwt.PyJWTError as exc:
         raise AuthenticationError("Invalid authentication token") from exc
+    if payload.get("purpose") == "oidc_state":
+        raise AuthenticationError("Invalid authentication token")
     return payload
 
 
@@ -92,7 +132,7 @@ def get_current_token_payload(
 
     payload = decode_access_token(credentials.credentials)
     jti = payload.get("jti")
-    if not jti:
+    if not isinstance(jti, str) or not jti.strip():
         raise AuthenticationError("Malformed authentication token")
 
     revoked = db.scalar(select(RevokedToken).where(RevokedToken.jti == jti))
@@ -115,6 +155,15 @@ def get_current_user(
     user = db.scalar(select(User).where(User.id == user_id))
     if user is None or not user.is_active:
         raise AuthenticationError("User account is inactive or does not exist")
+
+    token_org_raw = payload.get("org_id")
+    if token_org_raw is not None:
+        try:
+            token_org_id = uuid.UUID(str(token_org_raw))
+        except ValueError as exc:
+            raise AuthenticationError("Invalid organization claim in token") from exc
+        if user.organization_id != token_org_id:
+            raise AuthenticationError("Session organization mismatch; please sign in again")
     return user
 
 

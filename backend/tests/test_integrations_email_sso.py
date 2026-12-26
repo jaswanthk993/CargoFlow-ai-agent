@@ -196,6 +196,109 @@ def test_sso_config_and_disabled_exchange(client: TestClient) -> None:
     cfg = client.get("/api/v1/auth/sso/config")
     assert cfg.status_code == 200
     assert cfg.json()["enabled"] is False
+    assert cfg.json()["state"] is None
 
     exch = client.post("/api/v1/auth/sso/exchange", json={"code": "dummy-code"})
     assert exch.status_code == 503
+
+
+def test_sso_exchange_security_controls(client: TestClient, monkeypatch) -> None:
+    import httpx
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("OIDC_ENABLED", "true")
+    monkeypatch.setenv("OIDC_CLIENT_ID", "cargoflow-client")
+    monkeypatch.setenv("OIDC_CLIENT_SECRET", "super-secret-oidc")
+    monkeypatch.setenv("OIDC_AUTHORIZE_URL", "https://idp.example.local/authorize")
+    monkeypatch.setenv("OIDC_TOKEN_URL", "https://idp.example.local/token")
+    monkeypatch.setenv("OIDC_USERINFO_URL", "https://idp.example.local/userinfo")
+    monkeypatch.setenv("OIDC_REDIRECT_URI", "https://app.example.local/sso/callback")
+    get_settings.cache_clear()
+    try:
+        cfg = client.get("/api/v1/auth/sso/config")
+        assert cfg.status_code == 200
+        state = cfg.json()["state"]
+        assert isinstance(state, str) and len(state) > 10
+
+        # Missing or forged state rejected (CSRF protection)
+        assert client.post("/api/v1/auth/sso/exchange", json={"code": "c1"}).status_code == 401
+        assert (
+            client.post("/api/v1/auth/sso/exchange", json={"code": "c1", "state": "forged"}).status_code
+            == 401
+        )
+
+        # Mismatched redirect_uri rejected
+        assert (
+            client.post(
+                "/api/v1/auth/sso/exchange",
+                json={
+                    "code": "c1",
+                    "state": state,
+                    "redirect_uri": "https://evil.example.com/callback",
+                },
+            ).status_code
+            == 401
+        )
+
+        # Unverified email rejected (account takeover protection)
+        mock_http = MagicMock()
+        mock_http.__enter__.return_value = mock_http
+        token_resp = MagicMock(status_code=200)
+        token_resp.json.return_value = {"access_token": "oidc-tok"}
+        unverified_resp = MagicMock(status_code=200)
+        unverified_resp.json.return_value = {
+            "email": "ops.manager@cargoflow.demo",
+            "email_verified": False,
+        }
+        mock_http.post.return_value = token_resp
+        mock_http.get.return_value = unverified_resp
+        with patch("httpx.Client", return_value=mock_http):
+            resp_unverified = client.post(
+                "/api/v1/auth/sso/exchange",
+                json={
+                    "code": "c1",
+                    "state": state,
+                    "redirect_uri": "https://app.example.local/sso/callback",
+                },
+            )
+        assert resp_unverified.status_code == 403
+
+        # Unreachable IdP returns 502 cleanly
+        err_http = MagicMock()
+        err_http.__enter__.return_value = err_http
+        err_http.post.side_effect = httpx.ConnectError("down")
+        with patch("httpx.Client", return_value=err_http):
+            resp_down = client.post(
+                "/api/v1/auth/sso/exchange",
+                json={"code": "c1", "state": state},
+            )
+        assert resp_down.status_code == 502
+
+        # Verified email succeeds and forwards configured redirect_uri
+        verified_resp = MagicMock(status_code=200)
+        verified_resp.json.return_value = {
+            "email": "ops.manager@cargoflow.demo",
+            "email_verified": True,
+        }
+        mock_http.get.return_value = verified_resp
+        with patch("httpx.Client", return_value=mock_http):
+            ok_resp = client.post(
+                "/api/v1/auth/sso/exchange",
+                json={"code": "c1", "state": state},
+            )
+        assert ok_resp.status_code == 200
+        assert ok_resp.json()["user"]["email"] == "ops.manager@cargoflow.demo"
+        posted_data = mock_http.post.call_args.kwargs["data"]
+        assert posted_data["redirect_uri"] == "https://app.example.local/sso/callback"
+    finally:
+        for var in (
+            "OIDC_ENABLED",
+            "OIDC_CLIENT_ID",
+            "OIDC_CLIENT_SECRET",
+            "OIDC_AUTHORIZE_URL",
+            "OIDC_TOKEN_URL",
+            "OIDC_USERINFO_URL",
+            "OIDC_REDIRECT_URI",
+        ):
+            monkeypatch.delenv(var, raising=False)
+        get_settings.cache_clear()

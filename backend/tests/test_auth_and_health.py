@@ -80,6 +80,70 @@ def test_inactive_user_rejected(client: TestClient, db_session: Session) -> None
         json={"email": "importer@cargoflow.demo", "password": "DemoPassword123!"},
     )
     assert resp.status_code == 401
+    assert resp.json()["error"]["message"] == "Invalid email or password"
+    failed_event = db_session.scalar(
+        select(AuditEvent).where(
+            AuditEvent.event_type == "auth.login_failed",
+            AuditEvent.entity_id == str(user.id),
+        )
+    )
+    assert failed_event is not None
+    assert failed_event.event_payload["reason"] == "inactive_account"
+
+
+def test_login_unknown_user_and_malformed_hash_return_401(
+    client: TestClient, db_session: Session
+) -> None:
+    resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "does-not-exist@cargoflow.demo", "password": "SomePassword123!"},
+    )
+    assert resp.status_code == 401
+    assert resp.json()["error"]["message"] == "Invalid email or password"
+
+    user = db_session.scalar(select(User).where(User.email == "coordinator@cargoflow.demo"))
+    assert user is not None
+    user.password_hash = "corrupted-not-argon2"
+    db_session.commit()
+
+    bad_hash_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "coordinator@cargoflow.demo", "password": "DemoPassword123!"},
+    )
+    assert bad_hash_resp.status_code == 401
+
+
+def test_token_org_mismatch_and_oidc_state_rejected_as_bearer(
+    client: TestClient, db_session: Session
+) -> None:
+    from app.core.security import create_oidc_state_token
+    from app.models.organization import Organization
+
+    state_tok = create_oidc_state_token()
+    assert (
+        client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {state_tok}"}).status_code
+        == 401
+    )
+
+    login_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "coordinator@cargoflow.demo", "password": "DemoPassword123!"},
+    )
+    assert login_resp.status_code == 200
+    token = login_resp.json()["access_token"]
+
+    other_org = Organization(name="Transferred Org", organization_type="logistics")
+    db_session.add(other_org)
+    db_session.flush()
+    user = db_session.scalar(select(User).where(User.email == "coordinator@cargoflow.demo"))
+    assert user is not None
+    user.organization_id = other_org.id
+    db_session.commit()
+
+    mismatch_resp = client.get(
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert mismatch_resp.status_code == 401
 
 
 def test_rbac_enforcement(client: TestClient) -> None:
@@ -113,6 +177,19 @@ def test_production_settings_reject_insecure_defaults() -> None:
             app_env="production",
             database_url="sqlite:///./prod.db",
             secret_key="change-me-in-local-env-minimum-32-chars",
+        )
+
+    with pytest.raises(ValidationError, match="https://"):
+        Settings(
+            app_env="production",
+            database_url="postgresql+psycopg://u:p@localhost:5432/db",
+            secret_key="x" * 40,
+            ai_provider="gemini",
+            gemini_api_key="test-key",
+            redis_url="redis://localhost:6379/0",
+            rate_limit_backend="redis",
+            oidc_enabled=True,
+            oidc_token_url="http://idp.example.com/token",
         )
 
 
