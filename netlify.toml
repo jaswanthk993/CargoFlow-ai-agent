@@ -1,0 +1,48 @@
+# Netlify deployment configuration for the CargoFlow AI frontend (React + Vite SPA).
+# Note: Netlify hosts the static frontend only. Deploy the FastAPI backend, PostgreSQL 16,
+# Redis 7, and background worker separately (e.g., via docker-compose.yml on Render, Railway,
+# Fly.io, Cloud Run, or a VPS) and set the following environment variables in Netlify:
+#   VITE_API_BASE_URL=https://<your-backend-domain>/api/v1
+#   VITE_ENABLE_DEMO_LOGIN=false
+# Also add your Netlify site URL to CORS_ORIGINS on the backend service.
+
+[build]
+  base = "frontend"
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# Optional same-origin API proxy (uncomment and set your backend domain to avoid cross-origin CORS;
+# keep VITE_API_BASE_URL unset or set to "/api/v1" when using this redirect):
+# [[redirects]]
+#   from = "/api/*"
+#   to = "https://<your-backend-domain>/api/:splat"
+#   status = 200
+#   force = true
+
+# SPA fallback so deep links like /dashboard or /shipments/:id resolve on refresh
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# Security headers (matching frontend/nginx.conf)
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-store"
