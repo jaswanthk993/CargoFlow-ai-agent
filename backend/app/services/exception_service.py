@@ -134,6 +134,12 @@ def update_exception(
         raise ConflictError(
             "Exceptions cannot be marked resolved directly. Run Resolution Verification with updated evidence."
         )
+    if exc.status == ExceptionStatus.RESOLVED.value and payload.status is not None and payload.status.value != exc.status:
+        raise ConflictError("Resolved exceptions cannot be reopened directly via PATCH.")
+    if payload.status == ExceptionStatus.DISMISSED and current_user.role not in {"admin", "ops_manager"}:
+        from app.core.exceptions import AuthorizationError
+
+        raise AuthorizationError("Only ops_manager or admin can dismiss exceptions.")
 
     changes = payload.model_dump(exclude_unset=True)
     for field, val in changes.items():
