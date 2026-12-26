@@ -299,12 +299,12 @@ export const exceptionsApi = {
 export const agentsApi = {
   listRuns: (workflowId?: string) =>
     apiRequest<AgentRunListResponse>(
-      `/agents/runs${workflowId ? `?workflow_id=${workflowId}` : ''}`
+      `/agents/runs${workflowId ? `?workflow_id=${encodeURIComponent(workflowId)}` : ''}`
     ),
   getRun: (runId: string) => apiRequest<AgentRunItem>(`/agents/runs/${runId}`),
   listWorkflows: (shipmentId?: string) =>
     apiRequest<WorkflowListResponse>(
-      `/workflows${shipmentId ? `?shipment_id=${shipmentId}` : ''}`
+      `/workflows${shipmentId ? `?shipment_id=${encodeURIComponent(shipmentId)}` : ''}`
     ),
   startDiscrepancyWorkflow: (shipmentId: string) =>
     apiRequest<WorkflowItem>('/workflows/discrepancy', {
@@ -340,7 +340,7 @@ export const resolutionsApi = {
       body: JSON.stringify(payload),
     }),
   listApprovals: (status?: string) =>
-    apiRequest<ApprovalItem[]>(`/approvals${status ? `?status=${status}` : ''}`),
+    apiRequest<ApprovalItem[]>(`/approvals${status ? `?status=${encodeURIComponent(status)}` : ''}`),
   approve: (approvalId: string, comments?: string) =>
     apiRequest<ApprovalItem>(`/approvals/${approvalId}/approve`, {
       method: 'POST',

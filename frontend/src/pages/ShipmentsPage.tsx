@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Search, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,10 +19,18 @@ export function ShipmentsPage() {
   const canMutate = CAN_MUTATE_ROLES.has(user?.role ?? '');
 
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [modeFilter, setModeFilter] = useState('');
   const [page, setPage] = useState(1);
   const [showCreate, setShowCreate] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const [formState, setFormState] = useState<ShipmentCreateInput>({
     shipment_reference: '',
@@ -37,10 +45,10 @@ export function ShipmentsPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const shipmentsQuery = useQuery({
-    queryKey: ['shipments', { search, statusFilter, modeFilter, page }],
+    queryKey: ['shipments', { search: debouncedSearch, statusFilter, modeFilter, page }],
     queryFn: () =>
       shipmentsApi.list({
-        search: search || undefined,
+        search: debouncedSearch || undefined,
         status: statusFilter || undefined,
         transport_mode: modeFilter || undefined,
         page,
@@ -53,6 +61,7 @@ export function ShipmentsPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['shipments'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['enterprise', 'analytics'] });
       setShowCreate(false);
       setFormError(null);
       setFormState({
@@ -231,6 +240,7 @@ export function ShipmentsPage() {
           <div className="relative min-w-60 flex-1">
             <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
             <Input
+              aria-label="Search shipments"
               className="pl-9"
               placeholder="Search by reference, PO, origin, destination, carrier..."
               value={search}

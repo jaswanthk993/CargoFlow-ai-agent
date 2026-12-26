@@ -151,8 +151,14 @@ def create_org_user(
         role=payload.role.value,
         is_active=True,
     )
+    from sqlalchemy.exc import IntegrityError
+
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ConflictError("A user with this email already exists.") from exc
     record_audit_event(
         db,
         organization_id=current_user.organization_id,
@@ -185,6 +191,26 @@ def update_org_user(
         raise NotFoundError("User not found")
     if target.id == current_user.id and payload.is_active is False:
         raise ConflictError("Cannot deactivate your own active admin account.")
+
+    removing_admin = (
+        target.role == "admin"
+        and target.is_active
+        and (
+            (payload.role is not None and payload.role.value != "admin")
+            or payload.is_active is False
+        )
+    )
+    if removing_admin:
+        other_admins = db.scalar(
+            select(func.count(User.id)).where(
+                User.organization_id == current_user.organization_id,
+                User.role == "admin",
+                User.is_active.is_(True),
+                User.id != target.id,
+            )
+        ) or 0
+        if other_admins == 0:
+            raise ConflictError("Organization must retain at least one active admin account.")
 
     if payload.role is not None:
         target.role = payload.role.value

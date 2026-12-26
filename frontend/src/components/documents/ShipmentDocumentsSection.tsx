@@ -75,8 +75,12 @@ export function ShipmentDocumentsSection({ shipmentId }: { shipmentId: string })
         review_status: vars.review_status,
       }),
     onSuccess: () => {
+      setActionError(null);
       void queryClient.invalidateQueries({ queryKey: ['documents', selectedDocId] });
       setEditingFieldId(null);
+    },
+    onError: (err) => {
+      setActionError(err instanceof ApiError ? err.message : 'Failed to save field review.');
     },
   });
 
@@ -164,6 +168,8 @@ export function ShipmentDocumentsSection({ shipmentId }: { shipmentId: string })
           <div className="space-y-2 lg:col-span-2">
             {docsQuery.isLoading ? (
               <p className="text-xs text-slate-500">Loading documents...</p>
+            ) : docsQuery.isError ? (
+              <p className="text-xs text-rose-700">Failed to load shipment documents.</p>
             ) : !docsQuery.data?.length ? (
               <p className="text-xs text-slate-500">No documents linked to this shipment yet.</p>
             ) : (
@@ -229,6 +235,8 @@ export function ShipmentDocumentsSection({ shipmentId }: { shipmentId: string })
               </div>
             ) : docDetailQuery.isLoading ? (
               <p className="text-xs text-slate-500">Loading extracted fields...</p>
+            ) : docDetailQuery.isError ? (
+              <p className="text-xs text-rose-700">Failed to load document details.</p>
             ) : docDetailQuery.data ? (
               <div className="space-y-3 rounded-lg border border-slate-200 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">

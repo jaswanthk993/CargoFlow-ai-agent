@@ -1,5 +1,6 @@
 """Service health, readiness, and operational metrics endpoints."""
 
+import threading
 import time
 
 from fastapi import APIRouter, Depends, Response, status
@@ -8,19 +9,41 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.logging import get_logger
 from app.core.metrics import metrics
 from app.core.security import UserRole, require_roles
 from app.models.user import User
 from app.schemas.common import HealthResponse, ReadinessResponse
 
 router = APIRouter(tags=["health"])
+logger = get_logger(__name__)
+_redis_lock = threading.Lock()
+_redis_client_cache: tuple[tuple[str, float], object] | None = None
+
+
+def _get_health_redis_client(redis_url: str, timeout: float):
+    global _redis_client_cache
+    key = (redis_url, timeout)
+    with _redis_lock:
+        if _redis_client_cache is not None and _redis_client_cache[0] == key:
+            return _redis_client_cache[1]
+        import redis
+
+        client = redis.Redis.from_url(
+            redis_url,
+            socket_connect_timeout=timeout,
+            socket_timeout=timeout,
+        )
+        _redis_client_cache = (key, client)
+        return client
 
 
 def _check_database(db: Session) -> str:
     try:
         db.execute(text("SELECT 1"))
         return "ok"
-    except Exception:
+    except Exception as exc:
+        logger.warning("Database health check failed", extra={"extra_fields": {"error_type": type(exc).__name__}})
         return "error"
 
 
@@ -31,16 +54,11 @@ def _check_redis() -> str:
     if not settings.redis_url.strip():
         return "unconfigured"
     try:
-        import redis
-
-        client = redis.Redis.from_url(
-            settings.redis_url,
-            socket_connect_timeout=settings.redis_socket_timeout_seconds,
-            socket_timeout=settings.redis_socket_timeout_seconds,
-        )
+        client = _get_health_redis_client(settings.redis_url, settings.redis_socket_timeout_seconds)
         client.ping()
         return "ok"
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis health check failed", extra={"extra_fields": {"error_type": type(exc).__name__}})
         return "error"
 
 

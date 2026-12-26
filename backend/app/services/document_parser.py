@@ -6,6 +6,7 @@ import io
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+import threading
 import zipfile
 
 from app.core.config import get_settings
@@ -13,6 +14,7 @@ from app.core.exceptions import AppError
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
+_IMAGE_LOCK = threading.Lock()
 
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".png", ".jpg", ".jpeg", ".csv"}
 EXTENSION_MIME_MAP: dict[str, set[str]] = {
@@ -302,13 +304,18 @@ def _parse_image(ext: str, mime_type: str, content: bytes) -> ParsedDocumentCont
     from PIL import Image
 
     max_pixels = get_settings().max_image_pixels
-    Image.MAX_IMAGE_PIXELS = max_pixels
     try:
-        with Image.open(io.BytesIO(content)) as img:
-            width, height = img.size
-            if width * height > max_pixels:
-                raise ValueError(f"Image dimensions ({width}x{height}) exceed safe pixel limit.")
-            img.verify()
+        with _IMAGE_LOCK:
+            previous_max_pixels = Image.MAX_IMAGE_PIXELS
+            Image.MAX_IMAGE_PIXELS = max_pixels
+            try:
+                with Image.open(io.BytesIO(content)) as img:
+                    width, height = img.size
+                    if width * height > max_pixels:
+                        raise ValueError(f"Image dimensions ({width}x{height}) exceed safe pixel limit.")
+                    img.verify()
+            finally:
+                Image.MAX_IMAGE_PIXELS = previous_max_pixels
     except Exception as exc:
         raise ValueError(f"Invalid or corrupted image file: {exc}") from exc
 

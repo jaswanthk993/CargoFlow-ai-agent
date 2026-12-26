@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Bot, Clock, MapPin, Pencil, PlusCircle } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ShipmentDocumentsSection } from '@/components/documents/ShipmentDocumentsSection';
 import { Badge } from '@/components/ui/badge';
@@ -118,6 +118,18 @@ export function ShipmentDetailPage() {
     },
   });
 
+  useEffect(() => {
+    setEditing(false);
+    setEditError(null);
+    setEventError(null);
+    validateMutation.reset();
+    monitorMutation.reset();
+    workflowMutation.reset();
+    updateMutation.reset();
+    addEventMutation.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shipmentId]);
+
   if (shipmentQuery.isLoading) {
     return <p className="text-sm text-slate-500">Loading shipment details...</p>;
   }
@@ -141,6 +153,7 @@ export function ShipmentDetailPage() {
   function startEditing() {
     setEditStatus(shipment.status as ShipmentStatus);
     setEditCarrier(shipment.carrier_name ?? '');
+    setEditError(null);
     setEditing(true);
   }
 
@@ -334,7 +347,11 @@ export function ShipmentDetailPage() {
                 {validateMutation.data.discrepancies_found} discrepancy(ies).
               </p>
             ) : null}
-            {!exceptionsQuery.data?.items.length ? (
+            {exceptionsQuery.isLoading ? (
+              <p className="text-slate-500">Loading exceptions...</p>
+            ) : exceptionsQuery.isError ? (
+              <p className="text-rose-700">Failed to load shipment exceptions.</p>
+            ) : !exceptionsQuery.data?.items.length ? (
               <p className="text-slate-500">No exceptions detected for this shipment.</p>
             ) : (
               <div className="space-y-2">
@@ -346,7 +363,17 @@ export function ShipmentDetailPage() {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-slate-900">{exc.title}</span>
-                      <Badge tone={exc.severity === 'critical' ? 'danger' : 'warning'}>
+                      <Badge
+                        tone={
+                          exc.severity === 'critical'
+                            ? 'danger'
+                            : exc.severity === 'high'
+                              ? 'warning'
+                              : exc.severity === 'medium'
+                                ? 'info'
+                                : 'neutral'
+                        }
+                      >
                         {exc.severity}
                       </Badge>
                     </div>
@@ -371,6 +398,8 @@ export function ShipmentDetailPage() {
           <CardContent>
             {timelineQuery.isLoading ? (
               <p className="text-sm text-slate-500">Loading timeline...</p>
+            ) : timelineQuery.isError ? (
+              <p className="text-sm text-rose-700">Failed to load shipment timeline.</p>
             ) : !timelineQuery.data?.length ? (
               <p className="text-sm text-slate-500">No timeline events recorded yet.</p>
             ) : (

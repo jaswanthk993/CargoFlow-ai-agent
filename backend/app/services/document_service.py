@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import get_settings
@@ -225,9 +225,28 @@ def process_document(
     storage_backend = storage or get_storage_backend()
     provider = ai_provider or get_ai_provider()
 
-    document.processing_status = ProcessingStatus.PROCESSING.value
-    document.processing_error = None
+    claim = db.execute(
+        update(Document)
+        .where(
+            Document.id == document.id,
+            Document.organization_id == document.organization_id,
+            Document.processing_status != ProcessingStatus.PROCESSING.value,
+        )
+        .values(
+            processing_status=ProcessingStatus.PROCESSING.value,
+            processing_error=None,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if claim.rowcount != 1:
+        db.rollback()
+        raise AppError(
+            "Document is already being processed.",
+            status_code=409,
+            code="document_already_processing",
+        )
     db.commit()
+    db.refresh(document)
 
     try:
         raw_bytes = storage_backend.read_bytes(document.storage_key)
@@ -398,7 +417,7 @@ def review_extracted_field(
         field.extracted_value = payload.extracted_value.strip()
         if payload.normalized_value is None:
             raw_val = field.extracted_value
-            if field.field_name in {"total_quantity", "gross_weight", "net_weight", "total_amount"}:
+            if field.field_name in {"total_quantity", "gross_weight", "gross_weight_kg", "net_weight", "total_amount"}:
                 import re
 
                 m = re.search(r"[-+]?\d[\d,]*(?:\.\d+)?", raw_val)

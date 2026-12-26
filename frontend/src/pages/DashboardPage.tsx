@@ -12,6 +12,7 @@ import {
   ShieldAlert,
   Truck,
 } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -59,14 +60,22 @@ export function DashboardPage() {
     void queryClient.invalidateQueries({ queryKey: ['notifications'] });
   };
 
+  const [demoNotice, setDemoNotice] = useState<string | null>(null);
+
   const resetDemoMutation = useMutation({
     mutationFn: demoApi.reset,
-    onSuccess: invalidateDashboard,
+    onSuccess: (res) => {
+      setDemoNotice(res.message || 'Demo shipment reset and seeded.');
+      invalidateDashboard();
+    },
   });
 
   const submitCorrectedMutation = useMutation({
     mutationFn: demoApi.submitCorrectedEvidence,
-    onSuccess: invalidateDashboard,
+    onSuccess: (res) => {
+      setDemoNotice(res.message || 'Corrected 450-unit invoice uploaded.');
+      invalidateDashboard();
+    },
   });
 
   const summary = summaryQuery.data;
@@ -102,28 +111,24 @@ export function DashboardPage() {
     {
       label: 'Open Exceptions',
       value: summary?.open_exceptions ?? '—',
-      sub: 'Milestone 4',
       icon: AlertTriangle,
       accent: 'bg-orange-50 text-orange-700',
     },
     {
       label: 'Critical Exceptions',
       value: summary?.critical_exceptions ?? '—',
-      sub: 'Milestone 4',
       icon: AlertOctagon,
       accent: 'bg-rose-50 text-rose-700',
     },
     {
       label: 'Pending Approvals',
       value: summary?.pending_approvals ?? '—',
-      sub: 'Milestone 6',
       icon: ShieldAlert,
       accent: 'bg-violet-50 text-violet-700',
     },
     {
       label: 'Resolved Exceptions',
       value: summary?.resolved_exceptions_recent ?? '—',
-      sub: 'Milestone 7',
       icon: CheckCircle2,
       accent: 'bg-teal-50 text-teal-700',
     },
@@ -183,6 +188,7 @@ export function DashboardPage() {
                         'Reset and seed the isolated CF-DXB-2026-001 demo shipment? Other shipments will not be affected.'
                       )
                     ) {
+                      setDemoNotice(null);
                       resetDemoMutation.mutate();
                     }
                   }}
@@ -195,7 +201,10 @@ export function DashboardPage() {
                     size="sm"
                     variant="outline"
                     disabled={submitCorrectedMutation.isPending}
-                    onClick={() => submitCorrectedMutation.mutate()}
+                    onClick={() => {
+                      setDemoNotice(null);
+                      submitCorrectedMutation.mutate();
+                    }}
                   >
                     <Play className="h-3.5 w-3.5" />
                     {submitCorrectedMutation.isPending ? 'Uploading...' : 'Submit Corrected 450-Unit Invoice'}
@@ -213,6 +222,9 @@ export function DashboardPage() {
               </Link>
             ) : null}
           </div>
+          {demoNotice ? (
+            <p className="w-full text-xs font-medium text-emerald-700">{demoNotice}</p>
+          ) : null}
           {resetDemoMutation.isError || submitCorrectedMutation.isError ? (
             <p className="w-full text-xs text-rose-600">
               {(resetDemoMutation.error ?? submitCorrectedMutation.error) instanceof Error
@@ -232,9 +244,6 @@ export function DashboardPage() {
                 <div>
                   <p className="text-xs font-medium text-slate-500">{kpi.label}</p>
                   <p className="mt-1.5 text-2xl font-semibold text-slate-900">{kpi.value}</p>
-                  {kpi.sub ? (
-                    <p className="mt-0.5 text-[11px] text-slate-400">Active in {kpi.sub}</p>
-                  ) : null}
                 </div>
                 <div className={`rounded-lg p-2 ${kpi.accent}`}>
                   <Icon className="h-4 w-4" />
@@ -256,6 +265,8 @@ export function DashboardPage() {
           <CardContent className="p-0">
             {shipmentsQuery.isLoading ? (
               <p className="p-5 text-sm text-slate-500">Loading shipments...</p>
+            ) : shipmentsQuery.isError ? (
+              <p className="p-5 text-sm text-rose-700">Failed to load recent shipments.</p>
             ) : !shipmentsQuery.data?.items.length ? (
               <p className="p-5 text-sm text-slate-500">
                 No shipments recorded yet. Create your first shipment from the Shipments console.
@@ -302,6 +313,8 @@ export function DashboardPage() {
           <CardContent className="p-0">
             {activityQuery.isLoading ? (
               <p className="p-5 text-sm text-slate-500">Loading activity...</p>
+            ) : activityQuery.isError ? (
+              <p className="p-5 text-sm text-rose-700">Failed to load activity feed.</p>
             ) : !activityQuery.data?.length ? (
               <p className="p-5 text-sm text-slate-500">No audit activity recorded yet.</p>
             ) : (
@@ -333,6 +346,8 @@ export function DashboardPage() {
         <CardContent>
           {analyticsQuery.isLoading ? (
             <p className="text-sm text-slate-500">Loading operational analytics...</p>
+          ) : analyticsQuery.isError ? (
+            <p className="text-sm text-rose-700">Failed to load operational analytics.</p>
           ) : !analytics ? (
             <p className="text-sm text-slate-500">Analytics unavailable.</p>
           ) : (
@@ -419,7 +434,7 @@ export function DashboardPage() {
                     <p className="mt-1 text-slate-500">
                       Financial Impact:{' '}
                       {analytics.financial_impact.has_measured_values
-                        ? `Measured \$${analytics.financial_impact.measured_invoice_exposure_usd}`
+                        ? `Measured $${analytics.financial_impact.measured_invoice_exposure_usd}`
                         : analytics.financial_impact.basis_note}
                     </p>
                   ) : null}
@@ -453,7 +468,11 @@ export function DashboardPage() {
         </CardContent>
       </Card>
 
-      {enterprise ? (
+      {enterpriseQuery.isError ? (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+          Failed to load enterprise SLA &amp; policy health.
+        </div>
+      ) : enterprise ? (
         <Card>
           <CardHeader>
             <CardTitle>Enterprise SLA &amp; Policy Health</CardTitle>

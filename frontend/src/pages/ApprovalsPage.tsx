@@ -20,6 +20,7 @@ export function ApprovalsPage() {
   const [statusFilter, setStatusFilter] = useState('pending');
   const [comments, setComments] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pendingId, setPendingId] = useState<string | null>(null);
 
   const approvalsQuery = useQuery({
     queryKey: ['approvals', { statusFilter }],
@@ -31,6 +32,9 @@ export function ApprovalsPage() {
       vars.approve
         ? resolutionsApi.approve(vars.id, vars.comment)
         : resolutionsApi.reject(vars.id, vars.comment),
+    onMutate: (vars) => {
+      setPendingId(vars.id);
+    },
     onSuccess: () => {
       setErrorMsg(null);
       void queryClient.invalidateQueries({ queryKey: ['approvals'] });
@@ -43,6 +47,9 @@ export function ApprovalsPage() {
     },
     onError: (err) => {
       setErrorMsg(err instanceof ApiError ? err.message : 'Approval action failed.');
+    },
+    onSettled: () => {
+      setPendingId(null);
     },
   });
 
@@ -78,86 +85,97 @@ export function ApprovalsPage() {
         <CardContent className="p-0">
           {approvalsQuery.isLoading ? (
             <p className="p-6 text-sm text-slate-500">Loading approvals...</p>
+          ) : approvalsQuery.isError ? (
+            <div className="p-6 text-sm text-rose-700">
+              {approvalsQuery.error instanceof Error
+                ? approvalsQuery.error.message
+                : 'Failed to load approvals.'}
+            </div>
           ) : !approvalsQuery.data?.length ? (
             <div className="p-8 text-center text-sm text-slate-500">
               No {statusFilter || ''} approval requests found.
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {approvalsQuery.data.map((app) => (
-                <div key={app.id} className="space-y-3 px-5 py-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <ShieldAlert className="h-4 w-4 text-indigo-600" />
-                      <span className="text-sm font-semibold text-slate-900">{app.title}</span>
-                      <Badge
-                        tone={
-                          app.status === 'approved'
-                            ? 'success'
-                            : app.status === 'rejected'
-                              ? 'danger'
-                              : 'warning'
-                        }
+              {approvalsQuery.data.map((app) => {
+                const isRowPending = pendingId === app.id;
+                return (
+                  <div key={app.id} className="space-y-3 px-5 py-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <ShieldAlert className="h-4 w-4 text-indigo-600" />
+                        <span className="text-sm font-semibold text-slate-900">{app.title}</span>
+                        <Badge
+                          tone={
+                            app.status === 'approved'
+                              ? 'success'
+                              : app.status === 'rejected'
+                                ? 'danger'
+                                : 'warning'
+                          }
+                        >
+                          {app.status}
+                        </Badge>
+                      </div>
+                      <Link
+                        to={`/exceptions/${app.exception_id}`}
+                        className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
                       >
-                        {app.status}
-                      </Badge>
+                        Inspect Exception &rarr;
+                      </Link>
                     </div>
-                    <Link
-                      to={`/exceptions/${app.exception_id}`}
-                      className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
-                    >
-                      Inspect Exception &rarr;
-                    </Link>
+                    <p className="text-xs text-slate-600">{app.summary}</p>
+                    <p className="text-[11px] text-slate-400">
+                      Type: {app.action_type} • Requested by: {app.requested_by} •{' '}
+                      {formatDateTime(app.created_at)}
+                    </p>
+                    {app.status === 'pending' && canApprove ? (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <Input
+                          className="h-8 max-w-sm text-xs"
+                          placeholder="Approval comments (optional)"
+                          value={comments[app.id] ?? ''}
+                          onChange={(e) =>
+                            setComments((prev) => ({ ...prev, [app.id]: e.target.value }))
+                          }
+                        />
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={isRowPending}
+                          onClick={() =>
+                            decideMutation.mutate({
+                              id: app.id,
+                              approve: true,
+                              comment: comments[app.id],
+                            })
+                          }
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isRowPending}
+                          onClick={() => {
+                            if (window.confirm(`Reject approval request "${app.title}"?`)) {
+                              decideMutation.mutate({
+                                id: app.id,
+                                approve: false,
+                                comment: comments[app.id],
+                              });
+                            }
+                          }}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Reject
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
-                  <p className="text-xs text-slate-600">{app.summary}</p>
-                  <p className="text-[11px] text-slate-400">
-                    Type: {app.action_type} • Requested by: {app.requested_by} •{' '}
-                    {formatDateTime(app.created_at)}
-                  </p>
-                  {app.status === 'pending' && canApprove ? (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <Input
-                        className="h-8 max-w-sm text-xs"
-                        placeholder="Approval comments (optional)"
-                        value={comments[app.id] ?? ''}
-                        onChange={(e) =>
-                          setComments((prev) => ({ ...prev, [app.id]: e.target.value }))
-                        }
-                      />
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={decideMutation.isPending}
-                        onClick={() =>
-                          decideMutation.mutate({
-                            id: app.id,
-                            approve: true,
-                            comment: comments[app.id],
-                          })
-                        }
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        Approve
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={decideMutation.isPending}
-                        onClick={() =>
-                          decideMutation.mutate({
-                            id: app.id,
-                            approve: false,
-                            comment: comments[app.id],
-                          })
-                        }
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        Reject
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </CardContent>

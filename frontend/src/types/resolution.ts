@@ -25,6 +25,10 @@ export interface ResolutionPlan {
     responsible_stakeholder: string;
     priority: string;
     expected_completion_hours: number;
+    rationale?: string | null;
+    dependencies?: string[];
+    risks?: string[];
+    alternatives?: string[];
   }[];
   verification_criteria: string[];
   approval_status: string;

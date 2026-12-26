@@ -163,7 +163,10 @@ def generate_resolution_plan(
 
     latest_inv = db.scalar(
         select(Investigation)
-        .where(Investigation.exception_id == exc.id)
+        .where(
+            Investigation.exception_id == exc.id,
+            Investigation.organization_id == current_user.organization_id,
+        )
         .order_by(Investigation.created_at.desc())
     )
     latest_version = (
