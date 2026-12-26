@@ -136,6 +136,8 @@ class Settings(BaseSettings):
                 self.rate_limit_backend == "memory" or not self.redis_url.strip()
             ):
                 raise ValueError("Production mode requires Redis-backed rate limiting and REDIS_URL.")
+            if "*" in self.cors_origins_list:
+                raise ValueError("Wildcard CORS_ORIGINS='*' is not permitted in production.")
         if self.storage_backend == "s3" and not self.s3_bucket_name.strip():
             raise ValueError("S3_BUCKET_NAME is required when STORAGE_BACKEND=s3.")
         return self

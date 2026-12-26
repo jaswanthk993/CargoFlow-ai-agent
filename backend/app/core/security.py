@@ -69,7 +69,12 @@ def decode_access_token(token: str) -> dict:
     """Decode and validate a JWT access token."""
     settings = get_settings()
     try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=[settings.jwt_algorithm])
+        payload = jwt.decode(
+            token,
+            settings.secret_key,
+            algorithms=[settings.jwt_algorithm],
+            options={"require": ["exp", "sub", "jti"]},
+        )
     except jwt.ExpiredSignatureError as exc:
         raise AuthenticationError("Session token has expired") from exc
     except jwt.PyJWTError as exc:

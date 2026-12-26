@@ -28,8 +28,11 @@ def _record_heartbeat(redis_client: redis.Redis | None, key: str) -> None:
         return
     try:
         redis_client.set(key, utc_now().isoformat(), ex=30)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "Worker Redis heartbeat failed",
+            extra={"extra_fields": {"error_type": type(exc).__name__}},
+        )
 
 
 def run_worker_once() -> bool:
@@ -63,7 +66,9 @@ def main() -> None:
             decode_responses=True,
         )
 
+    cycle_count = 0
     while not _SHUTDOWN_REQUESTED:
+        cycle_count += 1
         _record_heartbeat(redis_client, settings.worker_heartbeat_key)
         dispatched_id: uuid.UUID | None = None
 
@@ -83,11 +88,25 @@ def main() -> None:
                 time.sleep(settings.worker_poll_timeout_seconds)
 
         with SessionLocal() as db:
-            target_id = dispatched_id or job_service.claim_next_due_job_id(db)
-            if target_id is not None:
-                job_service.execute_job(db, target_id)
-            elif redis_client is None:
-                time.sleep(settings.worker_poll_timeout_seconds)
+            try:
+                target_id = dispatched_id
+                if target_id is None or cycle_count % 5 == 0:
+                    due_id = job_service.claim_next_due_job_id(db)
+                    if target_id is not None and due_id is not None and due_id != target_id:
+                        job_service.execute_job(db, due_id)
+                    elif target_id is None:
+                        target_id = due_id
+                if target_id is not None:
+                    job_service.execute_job(db, target_id)
+                elif redis_client is None:
+                    time.sleep(settings.worker_poll_timeout_seconds)
+            except Exception as exc:
+                db.rollback()
+                logger.exception(
+                    "Worker job execution error",
+                    extra={"extra_fields": {"error_type": type(exc).__name__, "job_id": str(target_id) if target_id else None}},
+                )
+                time.sleep(1.0)
 
     logger.info("CargoFlow AI background worker stopped cleanly")
 

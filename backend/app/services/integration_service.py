@@ -228,7 +228,23 @@ def ingest_signed_webhook(
         error_message=error_msg,
         processed_at=now,
     )
+    from sqlalchemy.exc import IntegrityError
+
     db.add(wh_event)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        existing_race = db.scalar(
+            select(WebhookEvent).where(
+                WebhookEvent.organization_id == endpoint.organization_id,
+                WebhookEvent.provider == endpoint.provider_name,
+                WebhookEvent.external_event_id == payload.external_event_id,
+            )
+        )
+        if existing_race is not None:
+            return existing_race
+        raise
     endpoint.last_event_at = now
 
     if shipment is not None:

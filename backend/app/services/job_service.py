@@ -240,7 +240,7 @@ def _run_job_handler(db: Session, job: BackgroundJob) -> dict[str, Any]:
         )
         if user is None:
             raise AppError("User not found", status_code=404, code="not_found")
-        inv = resolution_service.run_investigation_for_exception(
+        inv = resolution_service.run_exception_investigation(
             db,
             exception_id=uuid.UUID(job.entity_id),
             current_user=user,
@@ -293,6 +293,7 @@ def execute_job(db: Session, job_id: uuid.UUID) -> BackgroundJob:
     job = db.scalar(select(BackgroundJob).where(BackgroundJob.id == job_id))
     assert job is not None
     token = job_id_ctx.set(str(job.id))
+    req_token = request_id_ctx.set(job.correlation_id)
     try:
         result = _run_job_handler(db, job)
         job = db.scalar(select(BackgroundJob).where(BackgroundJob.id == job_id)) or job
@@ -316,7 +317,10 @@ def execute_job(db: Session, job_id: uuid.UUID) -> BackgroundJob:
         return job
     except Exception as exc:
         db.rollback()
-        job = db.scalar(select(BackgroundJob).where(BackgroundJob.id == job_id)) or job
+        persisted_job = db.scalar(select(BackgroundJob).where(BackgroundJob.id == job_id))
+        if persisted_job is None:
+            raise
+        job = persisted_job
         job.error_message = str(exc)[:500]
         if job.attempts >= job.max_retries:
             job.status = "dead_letter"
@@ -361,6 +365,7 @@ def execute_job(db: Session, job_id: uuid.UUID) -> BackgroundJob:
         )
         return job
     finally:
+        request_id_ctx.reset(req_token)
         job_id_ctx.reset(token)
 
 
