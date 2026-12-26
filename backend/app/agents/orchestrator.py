@@ -167,8 +167,13 @@ class AgentOrchestrator:
             if workflow is not None:
                 wf = db.scalar(select(Workflow).where(Workflow.id == workflow.id))
                 if wf is not None:
-                    transition_workflow(wf, WorkflowState.FAILED, f"Agent {agent_name} failed: {exc}")
                     wf.error_message = str(exc)[:500]
+                    try:
+                        transition_workflow(wf, WorkflowState.FAILED, f"Agent {agent_name} failed: {exc}")
+                    except Exception:
+                        # Preserve the original agent error and failed AgentRun audit record
+                        # when the workflow is already in a state that cannot transition to FAILED.
+                        pass
 
             record_audit_event(
                 db,

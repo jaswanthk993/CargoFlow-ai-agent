@@ -51,6 +51,10 @@ class InvestigationAgent(BaseAgent):
         for ev in supporting_ev:
             if ev.get("evidence_id"):
                 available_evidence_ids.append(str(ev["evidence_id"]))
+        for ev_item in events[:5]:
+            ev_id = ev_item.get("id")
+            if ev_id:
+                available_evidence_ids.append(f"event-{str(ev_id)[:8]}")
         for doc in docs:
             for f in doc.get("fields", []):
                 if f.get("evidence_id"):
@@ -62,21 +66,25 @@ class InvestigationAgent(BaseAgent):
             model_name = provider.MODEL_NAME
             prompt_version = "investigation-v1"
         else:
-            prompt = json.dumps(
-                {
-                    "shipment": ship_ctx.get("shipment"),
-                    "events": events[:5],
-                    "target_exception": target_exc,
-                    "documents": [
-                        {
-                            "document_type": d["document_type"],
-                            "filename": d["filename"],
-                            "fields": d["fields"],
-                        }
-                        for d in docs
-                    ],
-                },
-                indent=2,
+            prompt = (
+                json.dumps(
+                    {
+                        "shipment": ship_ctx.get("shipment"),
+                        "events": events[:5],
+                        "target_exception": target_exc,
+                        "documents": [
+                            {
+                                "document_type": d["document_type"],
+                                "filename": d["filename"],
+                                "fields": d["fields"],
+                            }
+                            for d in docs
+                        ],
+                    },
+                    indent=2,
+                )
+                .replace("</EVIDENCE_CONTEXT>", "[/EVIDENCE_CONTEXT]")
+                .replace("<EVIDENCE_CONTEXT>", "[EVIDENCE_CONTEXT]")
             )
             ai_res = provider.generate_structured(
                 task_name="exception_investigation",
@@ -99,6 +107,10 @@ class InvestigationAgent(BaseAgent):
 
             # Grounding guard: move any confirmed_fact citing an unverified evidence_id to hypotheses
             allowed_set = set(available_evidence_ids)
+            for hyp in result_schema.hypotheses:
+                hyp.supporting_evidence_ids = [
+                    eid for eid in hyp.supporting_evidence_ids if eid in allowed_set
+                ]
             grounded_facts: list[ConfirmedFactSchema] = []
             for fact in result_schema.confirmed_facts:
                 if fact.evidence_id in allowed_set:
@@ -115,7 +127,9 @@ class InvestigationAgent(BaseAgent):
 
         cited_ids = list(
             dict.fromkeys(
-                [f.evidence_id for f in result_schema.confirmed_facts] + available_evidence_ids
+                [f.evidence_id for f in result_schema.confirmed_facts]
+                + [eid for h in result_schema.hypotheses for eid in h.supporting_evidence_ids]
+                + available_evidence_ids
             )
         )
         return AgentOutput(
