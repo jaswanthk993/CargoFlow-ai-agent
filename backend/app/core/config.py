@@ -112,6 +112,7 @@ class Settings(BaseSettings):
     oidc_authorize_url: str = ""
     oidc_token_url: str = ""
     oidc_userinfo_url: str = ""
+    oidc_redirect_uri: str = ""
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
@@ -138,6 +139,15 @@ class Settings(BaseSettings):
                 raise ValueError("Production mode requires Redis-backed rate limiting and REDIS_URL.")
             if "*" in self.cors_origins_list:
                 raise ValueError("Wildcard CORS_ORIGINS='*' is not permitted in production.")
+            if self.oidc_enabled:
+                for label, url in (
+                    ("OIDC_AUTHORIZE_URL", self.oidc_authorize_url),
+                    ("OIDC_TOKEN_URL", self.oidc_token_url),
+                    ("OIDC_USERINFO_URL", self.oidc_userinfo_url),
+                    ("OIDC_REDIRECT_URI", self.oidc_redirect_uri),
+                ):
+                    if url.strip() and not url.strip().startswith("https://"):
+                        raise ValueError(f"{label} must use https:// in production.")
         if self.storage_backend == "s3" and not self.s3_bucket_name.strip():
             raise ValueError("S3_BUCKET_NAME is required when STORAGE_BACKEND=s3.")
         return self

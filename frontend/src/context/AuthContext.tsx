@@ -14,6 +14,8 @@ import type { User } from '@/types/auth';
 interface AuthContextValue {
   user: User | null;
   isLoading: boolean;
+  sessionError: string | null;
+  retrySessionCheck: () => void;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -24,45 +26,85 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [checkSeq, setCheckSeq] = useState<number>(0);
 
   useEffect(() => {
+    let cancelled = false;
     const token = getStoredToken();
     if (!token) {
+      setSessionError(null);
       setIsLoading(false);
       return;
     }
 
+    setIsLoading(true);
+    setSessionError(null);
     authApi
       .me()
       .then((profile) => {
-        setUser(profile);
+        if (!cancelled) {
+          setUser(profile);
+          setSessionError(null);
+        }
       })
       .catch((err) => {
-        if (err instanceof ApiError && err.status === 401) {
+        if (cancelled) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
           setStoredToken(null);
           queryClient.clear();
+          setUser(null);
+          setSessionError(null);
+        } else {
+          setSessionError(
+            err instanceof ApiError
+              ? err.message
+              : 'Unable to verify your session. Please check backend connectivity and retry.'
+          );
         }
-        setUser(null);
       })
       .finally(() => {
-        setIsLoading(false);
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       });
-  }, [queryClient]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [queryClient, checkSeq]);
 
   useEffect(() => {
     const onUnauthorized = () => {
       setStoredToken(null);
       queryClient.clear();
       setUser(null);
+      setSessionError(null);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'cargoflow_access_token' && !event.newValue) {
+        queryClient.clear();
+        setUser(null);
+        setSessionError(null);
+      }
     };
     window.addEventListener('cargoflow:unauthorized', onUnauthorized);
-    return () => window.removeEventListener('cargoflow:unauthorized', onUnauthorized);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('cargoflow:unauthorized', onUnauthorized);
+      window.removeEventListener('storage', onStorage);
+    };
   }, [queryClient]);
+
+  const retrySessionCheck = useCallback(() => {
+    setCheckSeq((seq) => seq + 1);
+  }, []);
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await authApi.login(email, password);
     queryClient.clear();
     setStoredToken(res.access_token);
+    setSessionError(null);
     setUser(res.user);
   }, [queryClient]);
 
@@ -76,13 +118,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setStoredToken(null);
       queryClient.clear();
+      setSessionError(null);
       setUser(null);
     }
   }, [queryClient]);
 
   const value = useMemo(
-    () => ({ user, isLoading, login, logout }),
-    [user, isLoading, login, logout]
+    () => ({ user, isLoading, sessionError, retrySessionCheck, login, logout }),
+    [user, isLoading, sessionError, retrySessionCheck, login, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

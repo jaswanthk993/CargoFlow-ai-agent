@@ -85,8 +85,11 @@ class SSOConfigResponse(BaseModel):
     enabled: bool
     provider_name: str
     authorize_url: str | None = None
+    state: str | None = None
 
 
 class SSOExchangeRequest(BaseModel):
-    code: str = Field(min_length=1)
+    code: str = Field(min_length=1, max_length=2048)
+    state: str | None = Field(default=None, max_length=2048)
+    redirect_uri: str | None = Field(default=None, max_length=500)
     email_hint: str | None = None
