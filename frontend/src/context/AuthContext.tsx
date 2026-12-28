@@ -15,6 +15,7 @@ interface AuthContextValue {
   user: User | null;
   isLoading: boolean;
   sessionError: string | null;
+  wasManualLogout: boolean;
   retrySessionCheck: () => void;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -27,6 +28,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
+  const [wasManualLogout, setWasManualLogout] = useState<boolean>(false);
   const [checkSeq, setCheckSeq] = useState<number>(0);
 
   useEffect(() => {
@@ -78,12 +80,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onUnauthorized = () => {
       setStoredToken(null);
       queryClient.clear();
+      setWasManualLogout(false);
       setUser(null);
       setSessionError(null);
     };
     const onStorage = (event: StorageEvent) => {
       if (event.key === 'cargoflow_access_token' && !event.newValue) {
         queryClient.clear();
+        setWasManualLogout(true);
         setUser(null);
         setSessionError(null);
       }
@@ -105,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryClient.clear();
     setStoredToken(res.access_token);
     setSessionError(null);
+    setWasManualLogout(false);
     setUser(res.user);
   }, [queryClient]);
 
@@ -119,13 +124,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setStoredToken(null);
       queryClient.clear();
       setSessionError(null);
+      setWasManualLogout(true);
       setUser(null);
     }
   }, [queryClient]);
 
   const value = useMemo(
-    () => ({ user, isLoading, sessionError, retrySessionCheck, login, logout }),
-    [user, isLoading, sessionError, retrySessionCheck, login, logout]
+    () => ({ user, isLoading, sessionError, wasManualLogout, retrySessionCheck, login, logout }),
+    [user, isLoading, sessionError, wasManualLogout, retrySessionCheck, login, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

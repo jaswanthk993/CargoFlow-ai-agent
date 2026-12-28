@@ -53,8 +53,10 @@ export function AuditLogsPage() {
             <option value="">All Entities</option>
             <option value="shipment">Shipment</option>
             <option value="document">Document</option>
+            <option value="extracted_field">Extracted Field</option>
             <option value="exception">Exception</option>
             <option value="agent_run">Agent Run</option>
+            <option value="resolution_plan">Resolution Plan</option>
             <option value="approval">Approval</option>
             <option value="corrective_action">Corrective Action</option>
             <option value="communication_draft">Communication Draft</option>

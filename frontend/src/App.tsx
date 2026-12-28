@@ -68,7 +68,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
 }
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, isLoading, sessionError, retrySessionCheck, logout } = useAuth();
+  const { user, isLoading, sessionError, wasManualLogout, retrySessionCheck, logout } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
@@ -105,7 +105,13 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   }
 
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={wasManualLogout ? null : { from: `${location.pathname}${location.search}` }}
+      />
+    );
   }
 
   return <>{children}</>;
