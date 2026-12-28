@@ -116,7 +116,7 @@ export function AppShell() {
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen overflow-x-hidden bg-slate-50 text-slate-900">
       {mobileNavOpen ? (
         <div
           className="fixed inset-0 z-40 bg-slate-950/50 md:hidden"
@@ -311,18 +311,23 @@ export function AppShell() {
                       : 'bg-rose-500'
                 )}
               />
-              <span className="text-xs font-medium text-slate-600">
-                {healthQuery.isLoading
-                  ? 'Checking API...'
-                  : isHealthy
-                    ? `API & DB Connected (${healthQuery.data?.environment})`
-                    : 'API Unavailable'}
+              <span className="truncate text-xs font-medium text-slate-600">
+                {healthQuery.isLoading ? (
+                  'Checking API...'
+                ) : isHealthy ? (
+                  <>
+                    API &amp; DB Connected
+                    <span className="hidden sm:inline"> ({healthQuery.data?.environment})</span>
+                  </>
+                ) : (
+                  'API Unavailable'
+                )}
               </span>
             </div>
           </div>
         </header>
 
-        <main className="flex-1 p-6">
+        <main className="min-w-0 flex-1 p-4 md:p-6">
           <Outlet />
         </main>
       </div>

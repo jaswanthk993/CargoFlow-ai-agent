@@ -519,3 +519,22 @@ def test_resolution_and_communication_agents_sanitize_fences_and_crlf(
     assert "\n" not in comm_out.result["recipient"]
     assert "\r" not in comm_out.result["subject"]
     assert "\n" not in comm_out.result["subject"]
+
+
+def test_sqlite_foreign_keys_cascade_on_repeated_demo_reset(
+    client: TestClient, db_session: Session
+) -> None:
+    from sqlalchemy import text
+
+    fk_on = db_session.execute(text("PRAGMA foreign_keys")).scalar()
+    assert fk_on == 1
+
+    admin_token = _login(client, "admin@cargoflow.demo")
+    r1 = client.post("/api/v1/demo/reset", headers=_auth(admin_token))
+    assert r1.status_code == 200, r1.text
+    r2 = client.post("/api/v1/demo/reset", headers=_auth(admin_token))
+    assert r2.status_code == 200, r2.text
+
+    violations = db_session.execute(text("PRAGMA foreign_key_check")).fetchall()
+    assert violations == [], f"Found orphaned FK rows: {violations}"
+

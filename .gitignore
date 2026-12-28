@@ -19,3 +19,6 @@ test-results/
 
 # Storage
 storage_data/
+
+# Local QA reports
+qa-report/

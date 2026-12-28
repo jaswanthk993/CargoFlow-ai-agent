@@ -254,11 +254,11 @@ export function DashboardPage() {
         })}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-5">
-        <Card className="lg:col-span-3">
-          <CardHeader className="flex flex-row items-center justify-between">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+        <Card className="min-w-0 lg:col-span-3">
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
             <CardTitle>Recent Shipments</CardTitle>
-            <Link to="/shipments" className="text-xs font-medium text-indigo-600 hover:text-indigo-700">
+            <Link to="/shipments" className="shrink-0 text-xs font-medium text-indigo-600 hover:text-indigo-700">
               View all
             </Link>
           </CardHeader>
@@ -277,11 +277,11 @@ export function DashboardPage() {
                   <Link
                     key={ship.id}
                     to={`/shipments/${ship.id}`}
-                    className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-slate-50"
+                    className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3.5 transition-colors hover:bg-slate-50 sm:flex-nowrap"
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-900">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-sm font-semibold text-slate-900">
                           {ship.shipment_reference}
                         </span>
                         <Badge tone="neutral" className="uppercase">
@@ -292,7 +292,7 @@ export function DashboardPage() {
                         {ship.origin} &rarr; {ship.destination}
                       </p>
                     </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
+                    <div className="flex shrink-0 flex-col items-start gap-1 sm:items-end">
                       <ShipmentStatusBadge status={ship.status} />
                       <span className="text-[11px] text-slate-400">
                         ETA {formatDateTime(ship.expected_arrival)}
@@ -305,9 +305,9 @@ export function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card className="lg:col-span-2">
+        <Card className="min-w-0 lg:col-span-2">
           <CardHeader className="flex flex-row items-center gap-2">
-            <Activity className="h-4 w-4 text-slate-500" />
+            <Activity className="h-4 w-4 shrink-0 text-slate-500" />
             <CardTitle>Operational Activity Feed</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
@@ -320,12 +320,12 @@ export function DashboardPage() {
             ) : (
               <div className="max-h-96 divide-y divide-slate-100 overflow-y-auto">
                 {activityQuery.data.map((item) => (
-                  <div key={item.id} className="px-5 py-3">
+                  <div key={item.id} className="min-w-0 px-5 py-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-800">{item.event_type}</span>
-                      <Badge tone="neutral">{item.actor_type}</Badge>
+                      <span className="min-w-0 truncate text-xs font-semibold text-slate-800">{item.event_type}</span>
+                      <Badge tone="neutral" className="shrink-0">{item.actor_type}</Badge>
                     </div>
-                    <p className="mt-0.5 text-xs text-slate-500">
+                    <p className="mt-0.5 truncate text-xs text-slate-500">
                       {item.entity_type}: {String(item.event_payload?.shipment_reference ?? item.entity_id.slice(0, 8))}
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-400">

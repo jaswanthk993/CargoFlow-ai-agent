@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Generator
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Uuid, create_engine
+from sqlalchemy import DateTime, Uuid, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from app.core.config import get_settings
@@ -48,11 +48,20 @@ class TimestampMixin:
 def build_engine(database_url: str):
     """Create SQLAlchemy engine with appropriate pooling/driver flags."""
     if database_url.startswith("sqlite"):
-        return create_engine(
+        eng = create_engine(
             database_url,
             connect_args={"check_same_thread": False},
             pool_pre_ping=True,
         )
+
+        @event.listens_for(eng, "connect")
+        def _enable_sqlite_fks(dbapi_connection, connection_record) -> None:
+            del connection_record
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+        return eng
     settings = get_settings()
     return create_engine(
         database_url,
